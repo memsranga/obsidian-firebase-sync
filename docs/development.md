@@ -90,7 +90,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 - `manifest.json` gives the plugin `id`, `name`, `version`, `minAppVersion`, `description` and `isDesktopOnly`. This plugin sets `isDesktopOnly` to `false`, so it runs on mobile and cannot use Node.js or Electron APIs.
 - `esbuild.config.mjs` bundles `src/main.ts` and every dependency, including Firebase, into one CommonJS file. It leaves `obsidian`, `electron` and the CodeMirror packages external because Obsidian provides them at runtime.
 - `versions.json` maps each plugin version to the minimum Obsidian version it needs. `npm version` runs `version-bump.mjs`, which updates `manifest.json` and `versions.json`.
-- A release is a GitHub release whose tag equals the `version` in `manifest.json`, with `main.js` and `manifest.json` attached.
+- A release is a GitHub release whose tag equals the `version` in `manifest.json`, with `main.js` and `manifest.json` attached. See [Releasing](#releasing).
 
 ## Obsidian APIs used
 
@@ -140,7 +140,7 @@ Vault events are registered inside `onLayoutReady` because Obsidian fires a `cre
 
 `FirebaseSyncSettingTab.display()` rebuilds the tab each time it opens.
 
-- Two headings, "Firebase project" and "Account", made with `new Setting(containerEl).setName(...).setHeading()`.
+- The Firebase project fields come first, without a heading, as the plugin guidelines ask for the main section. The account section has an "Account" heading made with `new Setting(containerEl).setName('Account').setHeading()`.
 - Text fields for the API key, project ID and vault ID. Each saves on change. They are disabled while a user is signed in, so the engine never runs with settings that changed under it.
 - When signed out, a Sign in button that opens `SignInModal`.
 - When signed in, the user's email and a Sign out button.
@@ -346,6 +346,17 @@ The README setup steps paste the same rules and create the same exemption in the
 The test files run one at a time, because `rules.test.ts` clears the emulator between tests.
 
 CI runs these tests in the `emulator` job of `.github/workflows/ci.yml` with Temurin 25. Keep its `java-version` in step with the major version in `.sdkmanrc`.
+
+## Releasing
+
+1. Run `npm version patch`, `npm version minor` or `npm version major`. It updates `package.json`, `manifest.json` and `versions.json`, commits them and creates a tag with the bare version, such as `1.0.1`. `.npmrc` sets `tag-version-prefix=""` because Obsidian looks up the release by the exact version.
+2. To raise the minimum Obsidian version, change `minAppVersion` in `manifest.json` before step 1, so `versions.json` records it.
+3. Run `git push --follow-tags`.
+4. `.github/workflows/release.yml` runs on the tag. It fails if the tag does not match `manifest.json`, then builds, runs the unit tests, attests `main.js` and `manifest.json` with build provenance, and creates a draft release with both files attached.
+5. Review the draft release on GitHub, add release notes and publish it. Obsidian only offers published releases.
+
+> [!IMPORTANT]
+> The community directory reads `manifest.json` from the default branch. Push the version commit to `main` before or with the tag.
 
 ## Documentation site
 

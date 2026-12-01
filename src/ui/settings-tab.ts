@@ -22,8 +22,6 @@ export class FirebaseSyncSettingTab extends PluginSettingTab {
 		const user = this.plugin.currentUser();
 		containerEl.empty();
 
-		new Setting(containerEl).setName('Firebase project').setHeading();
-
 		new Setting(containerEl)
 			.setName('API key')
 			.setDesc('The apiKey value from the web app config.')

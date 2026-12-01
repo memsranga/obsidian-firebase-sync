@@ -135,4 +135,6 @@ The [development guide](https://memsranga.github.io/obsidian-firebase-sync/devel
 
 [MIT](https://github.com/memsranga/obsidian-firebase-sync/blob/main/LICENSE)
 
+`main.js` bundles the [Firebase JavaScript SDK](https://github.com/firebase/firebase-js-sdk), which is licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Its license notices are kept in `main.js`.
+
 Firebase Sync is not affiliated with or endorsed by Google or Dynalist Inc., the makers of Firebase and Obsidian.

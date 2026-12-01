@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileIdForPath, isSyncablePath, isValidDocumentId } from '../src/sync/paths';
+import { fileIdForPath, isSafeRemotePath, isSyncablePath, isValidDocumentId } from '../src/sync/paths';
 
 describe('isSyncablePath', () => {
 	it('accepts Markdown files anywhere in the vault', () => {
@@ -16,6 +16,26 @@ describe('isSyncablePath', () => {
 		expect(isSyncablePath('.obsidian/notes.md', '.obsidian')).toBe(false);
 		expect(isSyncablePath('.config/notes.md', '.config')).toBe(false);
 		expect(isSyncablePath('.trash/Old.md', '.obsidian')).toBe(false);
+	});
+});
+
+describe('isSafeRemotePath', () => {
+	it('accepts syncable paths inside the vault', () => {
+		expect(isSafeRemotePath('Daily/2026-12-01.md', '.obsidian')).toBe(true);
+	});
+
+	it('rejects paths that leave the vault or have empty, dot or backslash segments', () => {
+		for (const path of [
+			'../outside.md',
+			'a/../b.md',
+			'./a.md',
+			'/abs.md',
+			'a//b.md',
+			'a\\b.md',
+			'.obsidian/x.md',
+		]) {
+			expect(isSafeRemotePath(path, '.obsidian')).toBe(false);
+		}
 	});
 });
 

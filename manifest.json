@@ -3,8 +3,8 @@
 	"name": "Firebase Sync",
 	"version": "0.1.0",
 	"minAppVersion": "1.8.7",
-	"description": "Upload the Markdown notes in a vault to Cloud Firestore in your own Firebase project.",
-	"author": "Shanmukha Ranganath",
+	"description": "Sync the Markdown notes in a vault across devices through Cloud Firestore in your own Firebase project.",
+	"author": "memsranga",
 	"authorUrl": "https://github.com/memsranga",
 	"isDesktopOnly": false
 }

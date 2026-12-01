@@ -1,6 +1,7 @@
 import { type App, PluginSettingTab, Setting } from 'obsidian';
 import type FirebaseSyncPlugin from '../main';
 import { SignInModal } from './sign-in-modal';
+import { VaultPickerModal } from './vault-picker-modal';
 
 export class FirebaseSyncSettingTab extends PluginSettingTab {
 	constructor(
@@ -49,16 +50,25 @@ export class FirebaseSyncSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Vault ID')
-			.setDesc('Notes are stored under this ID in Firestore.')
-			.addText((text) =>
-				text
-					.setValue(settings.vaultId)
-					.setDisabled(user !== null)
-					.onChange(async (value) => {
-						settings.vaultId = value.trim();
-						await this.plugin.saveSettings();
-					}),
+			.setName('Remote vault')
+			.setDesc(
+				createFragment((fragment) => {
+					if (settings.vaultId) {
+						fragment.appendText('This vault syncs with ');
+						fragment.createEl('strong', { text: settings.vaultId });
+						fragment.appendText('.');
+					} else {
+						fragment.appendText(
+							user ? 'This vault does not sync yet.' : 'Sign in to choose where this vault syncs.',
+						);
+					}
+				}),
+			)
+			.addButton((button) =>
+				button
+					.setButtonText(settings.vaultId ? 'Change' : 'Choose')
+					.setDisabled(user === null)
+					.onClick(() => new VaultPickerModal(this.app, this.plugin).open()),
 			);
 
 		new Setting(containerEl).setName('Account').setHeading();

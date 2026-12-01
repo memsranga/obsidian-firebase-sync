@@ -6,6 +6,15 @@ export function isSyncablePath(path: string, configDir: string): boolean {
 	return path.endsWith('.md') && !path.startsWith(`${configDir}/`) && !path.startsWith('.trash/');
 }
 
+export function isSafeRemotePath(path: string, configDir: string): boolean {
+	const segments = path.split('/');
+	return (
+		isSyncablePath(path, configDir) &&
+		!path.includes('\\') &&
+		segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+	);
+}
+
 export function fileIdForPath(path: string): Promise<string> {
 	return sha256Hex(path.normalize('NFC'));
 }

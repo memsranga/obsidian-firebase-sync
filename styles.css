@@ -1,0 +1,23 @@
+.clickable-icon.firebase-sync-synced {
+	color: var(--color-green);
+}
+
+.clickable-icon.firebase-sync-error {
+	color: var(--color-red);
+}
+
+.clickable-icon.firebase-sync-syncing svg {
+	animation: firebase-sync-spin 1s linear infinite;
+}
+
+@keyframes firebase-sync-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.clickable-icon.firebase-sync-syncing svg {
+		animation: none;
+	}
+}

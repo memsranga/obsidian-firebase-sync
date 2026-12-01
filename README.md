@@ -26,54 +26,59 @@ In development.
 
 - A Google account, to create a Firebase project.
 - A Firebase project on the Spark or Blaze plan.
-- A user account in that project's Firebase Authentication, which you create in the Firebase console.
+- A user in that project's Firebase Authentication, which you add in the Firebase console. This user is separate from your Google account.
 
 ## Setup
 
 ### Create the Firebase project
 
 1. In the [Firebase console](https://console.firebase.google.com/), create a project. Google Analytics is not needed.
-2. Under Build, open Authentication, click Get started and enable the Email/Password sign-in provider.
-3. In Authentication, open Users and add a user with your email and a password.
+2. In the console menu, open Authentication, click Get started and enable the Email/Password sign-in provider.
+3. In Authentication, open Users and add a user with an email and a password. The plugin signs in as this user. It is separate from the Google account you use to open the Firebase console.
 4. In Authentication, open Settings, then User actions, and clear "Enable create (sign-up)". If sign-up stays enabled, anyone with your web config can create an account in your project and use its quota.
-5. Under Build, open Firestore Database and create a database. Choose Standard edition, keep the database ID `(default)`, pick a location and start in production mode.
+5. In the console menu, open Firestore and create a database. Choose Standard edition, keep the database ID `(default)`, pick a location and start in production mode.
 6. In Firestore, open Rules, replace the existing rules with the rules below and click Publish.
 
-   ```
-   rules_version = '2';
-   service cloud.firestore {
-     match /databases/{database}/documents {
-       match /users/{uid}/{document=**} {
-         allow read, write: if request.auth != null && request.auth.uid == uid;
-       }
-     }
-   }
-   ```
+    ```
+    rules_version = '2';
+    service cloud.firestore {
+      match /databases/{database}/documents {
+        match /users/{uid}/{document=**} {
+          allow read, write: if request.auth != null && request.auth.uid == uid;
+        }
+      }
+    }
+    ```
 
-7. In Firestore, open Indexes, then Single field, and add an exemption for collection ID `files` and field path `content` with every index disabled. The plugin never queries note content, so the exemption saves index storage.
-8. Open Project settings, add a Web app and copy its `firebaseConfig` values. Firebase Hosting is not needed.
+7. In Firestore, open Indexes, select Automatic at the top right, and add an exemption for collection ID `files` and field path `content` with every index disabled. The plugin never queries note content, so the exemption saves index storage.
+8. Open Project settings, add a Web app and copy the `apiKey` and `projectId` values from its `firebaseConfig`. Firebase Hosting is not needed.
 
 ### Configure the plugin
 
 1. Install and enable Firebase Sync.
-2. In the plugin settings, enter the `firebaseConfig` values.
-3. Sign in with the email and password from the Firebase project setup.
-4. Enter a vault ID. The plugin stores the vault's notes under this ID in Firestore.
+2. In the plugin settings, enter the API key and project ID.
+3. Check the vault ID. It defaults to the vault name, and the plugin stores the vault's notes under this ID in Firestore.
+4. Select **Sign in**, then enter the email and password of the user from step 3 of the Firebase project setup. The **Firebase Sync: Sign in** command opens the same dialog.
+
+> [!IMPORTANT]
+> Sign in with the Firebase Authentication user you added to your project, **not your Google account**. Manage that user at `https://console.firebase.google.com/project/<project-id>/authentication/users`, replacing `<project-id>` with your project ID. The sign-in dialog links to this page.
+
+The plugin starts uploading after sign-in. To change the API key, project ID or vault ID, sign out first.
 
 ## Installation
 
 The plugin is not in the Obsidian community plugin directory yet.
 
-To install manually, copy `main.js`, `manifest.json` and `styles.css` from the latest release into `<vault>/.obsidian/plugins/firebase-sync/`. Then enable Firebase Sync under Settings, Community plugins.
+To install manually, copy `main.js` and `manifest.json` from the latest release into `<vault>/.obsidian/plugins/firebase-sync/`. Then enable Firebase Sync under Settings, Community plugins.
 
 ## How it works
 
-- Each note is one Firestore document at `users/{uid}/vaults/{vaultId}/files/{fileId}`. The document holds the note's path, full content, SHA-256 hash and a version number.
+- Each note is one Firestore document at `users/{uid}/vaults/{vaultId}/files/{fileId}`. The `fileId` is the SHA-256 hash of the note's path. The document holds the note's path, full content, SHA-256 hash of the content and a version number.
 - The plugin uploads a note 2 seconds after its last change, if its hash differs from the last uploaded hash.
-- The plugin writes only if the document's version matches the version it last uploaded. Otherwise it leaves the document unchanged and shows a notice.
+- The plugin writes only if the document's version matches the version it last uploaded, or if this device wrote the newer version. Otherwise it leaves the document unchanged and shows a notice.
 - A deleted note stays in Firestore as a tombstone with its content removed.
 - A rename marks the old path as deleted and creates the new one.
-- If an upload fails because Firestore is unreachable, the plugin retries when the device reconnects, when Obsidian returns to the foreground, after the next change and on launch.
+- If an upload fails, the plugin keeps the change and retries when the device reconnects, when the Obsidian window regains focus, after the next change and on launch. Failures other than a lost connection show a notice.
 
 ## Free quota
 
@@ -103,10 +108,31 @@ For each uploaded note, the plugin sends the path, content, hash, size and modif
 - The Firebase web config is not a secret. Firebase Authentication and the Firestore security rules control access to the data.
 - The security rules let each signed-in user read and write only the documents under `users/{uid}`.
 - The plugin does not store your password. Firebase Authentication keeps a session token on the device.
-- Notes are not end-to-end encrypted. Anyone with access to the Firebase project can read them.
+
+> [!CAUTION]
+> Notes are not end-to-end encrypted. Anyone with access to the Firebase project can read them.
+
+## Development
+
+Requirements are Node.js 22.12 or later, and Java 21 or later for the Firestore emulator. With SDKMAN, run `sdk env` in the repository to use the Java version in `.sdkmanrc`.
+
+```
+npm install
+npm run dev            # rebuild main.js on every change
+npm run build          # type-check and build main.js
+npm run lint           # ESLint with eslint-plugin-obsidianmd
+npm run format         # format with Prettier
+npm test               # unit tests in tests/
+npm run test:firebase  # security rule and Firestore tests in firebase/, run against the emulator
+npm run docs:dev       # documentation site with hot reload
+```
+
+To try a build, copy `main.js` and `manifest.json` into `<vault>/.obsidian/plugins/firebase-sync/` in a test vault.
+
+The [development guide](https://memsranga.github.io/obsidian-firebase-sync/development) covers the Obsidian and Firebase APIs the plugin uses and how each part works.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/memsranga/obsidian-firebase-sync/blob/main/LICENSE)
 
 Firebase Sync is not affiliated with or endorsed by Google or Dynalist Inc., the makers of Firebase and Obsidian.

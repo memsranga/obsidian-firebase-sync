@@ -1,1 +1,28 @@
 artifacts/
+
+# vscode
+.vscode
+
+# Intellij
+*.iml
+.idea
+
+# npm
+node_modules
+
+main.js
+*.map
+
+# vitepress
+docs/.vitepress/cache
+docs/.vitepress/dist
+
+# obsidian
+data.json
+
+# firebase
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+.DS_Store

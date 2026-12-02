@@ -33,18 +33,18 @@ src/
   obsidian-vault.ts      LocalVault on the Vault, FileManager and adapter APIs
   firebase.ts            Firebase app, Auth and Firestore setup, connection error check
   ui/
-    settings-tab.ts      settings tab with config fields and account status
-    sign-in-modal.ts     sign-in dialog with email and password
+    settings-tab.ts      settings tab with config fields, remote vault, sync status and account
+    sync-dialog.ts       step-by-step dialog for setup, the remote vault, review and progress
+    sync-plan-view.ts    what a sync would change, with the note names under each count
+    progress-view.ts     status line, progress bar, counts and log of a sync
     sync-ribbon.ts       ribbon icon for the sync status
-    vault-picker-modal.ts vault list, new vault and first-sync preview
-    review-modal.ts      review dialog for large changes
-    sync-plan-view.ts    counts shared by the two dialogs
   firestore-remote.ts    transactional uploads and tombstones, changes listener, full fetch
   firestore-vaults.ts    vault list with note counts, vault document
   sync/
     engine.ts            queue, downloads, debounce, pending list, local index and status
     decide.ts            latest-wins decisions
-    plan.ts              counts of what a sync would change, and the review threshold
+    plan.ts              notes for each kind of change a sync would make, and the review threshold
+    activity.ts          what the current sync changed, for the progress view
     paths.ts             skip rules, remote path checks, file IDs and ID validation
     hash.ts              SHA-256 through SubtleCrypto
 tests/                   unit tests for src/sync, and the in-memory FakeVault
@@ -60,7 +60,7 @@ docs/
   index.md               site home page
   guide.md               includes README.md
   development.md         this guide
-styles.css               colors and animation for the ribbon icon
+styles.css               ribbon icon states, progress counts, log and note lists
 manifest.json            plugin id, name, version and minAppVersion
 versions.json            plugin version to minimum Obsidian version
 esbuild.config.mjs       bundles src/main.ts into main.js
@@ -103,40 +103,40 @@ export default class FirebaseSyncPlugin extends Plugin {
 
 ## Obsidian APIs used
 
-| API                                                                       | Since  | Where                                                                    | Purpose                                                                     |
-| ------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `Plugin.onload`, `Plugin.onunload`                                        | 0.9.7  | `main.ts`                                                                | Start and stop the plugin                                                   |
-| `Plugin.loadData`, `Plugin.saveData`                                      | 0.9.7  | `main.ts`                                                                | Read and write settings in `data.json`                                      |
-| `Plugin.addSettingTab`                                                    | 0.9.7  | `main.ts`                                                                | Register the settings tab                                                   |
-| `Plugin.registerEvent`                                                    | 0.9.7  | `main.ts`                                                                | Subscribe to vault events and unsubscribe on unload                         |
-| `Plugin.registerDomEvent`                                                 | 0.14.8 | `main.ts`                                                                | Subscribe to network, focus and visibility events and unsubscribe on unload |
-| `Workspace.onLayoutReady`                                                 | 0.11.0 | `main.ts`                                                                | Wait until Obsidian finishes loading the vault                              |
-| `Vault.on('create' \| 'modify' \| 'delete' \| 'rename')`                  | 0.9.7  | `main.ts`                                                                | Detect note changes                                                         |
-| `Vault.getMarkdownFiles`                                                  | 0.9.7  | `obsidian-vault.ts`                                                      | List notes for the startup scan                                             |
-| `Vault.getFileByPath`, `Vault.getFolderByPath`                            | 1.5.7  | `obsidian-vault.ts`                                                      | Look up a file or folder by path                                            |
-| `Vault.read`                                                              | 0.9.7  | `obsidian-vault.ts`                                                      | Read note content                                                           |
-| `Vault.process`                                                           | 1.1.0  | `obsidian-vault.ts`                                                      | Overwrite a note with a downloaded copy                                     |
-| `Vault.create`, `Vault.createFolder`                                      | 1.4.0  | `obsidian-vault.ts`                                                      | Create a downloaded note and its folders                                    |
-| `Vault.rename`                                                            | 0.9.11 | `obsidian-vault.ts`                                                      | Rename a local note to the letter case of the downloaded path               |
-| `FileManager.trashFile`                                                   | 1.6.6  | `obsidian-vault.ts`                                                      | Delete a note removed on another device, following the user's trash setting |
-| `DataAdapter.exists`, `DataAdapter.mkdir`, `DataAdapter.write`            | 0.9.7  | `obsidian-vault.ts`                                                      | Save the losing local copy in `.trash`                                      |
-| `Vault.getName`                                                           | 0.9.7  | `main.ts`                                                                | Default vault ID                                                            |
-| `Vault.configDir`                                                         | 0.11.1 | `obsidian-vault.ts`                                                      | Skip the config folder, usually `.obsidian`                                 |
-| `Vault.recurseChildren`                                                   | 0.9.7  | `main.ts`                                                                | Schedule every file in a renamed or deleted folder                          |
-| `TFile.stat`                                                              | 0.9.7  | `obsidian-vault.ts`                                                      | File size and modified time                                                 |
-| `TFile`, `TFolder`, `TAbstractFile`                                       | 0.9.7  | `main.ts`                                                                | Tell files from folders in vault events                                     |
-| `App.loadLocalStorage`, `App.saveLocalStorage`                            | 1.8.7  | `local-storage.ts`                                                       | Device-local storage for the device ID and the sync index                   |
-| `PluginSettingTab`                                                        | 0.9.7  | `ui/settings-tab.ts`                                                     | Settings tab base class                                                     |
-| `Setting` with `setName`, `setDesc`, `setHeading`, `addText`, `addButton` | 0.9.7  | `ui/settings-tab.ts`                                                     | Build the settings UI                                                       |
-| `TextComponent.setDisabled`                                               | 1.2.3  | `ui/settings-tab.ts`                                                     | Lock config fields while signed in                                          |
-| `Notice`                                                                  | 0.9.7  | `main.ts`                                                                | Show messages                                                               |
-| `Modal` with `setTitle`, `contentEl`, `onOpen`, `onClose`                 | 0.9.7  | `ui/sign-in-modal.ts`                                                    | Sign-in dialog                                                              |
-| `Plugin.addCommand` with `checkCallback`                                  | 0.9.7  | `main.ts`                                                                | Sign in and Sync now commands                                               |
-| `Plugin.addRibbonIcon`                                                    | 0.9.7  | `main.ts`                                                                | Sync button                                                                 |
-| `setIcon`, `getIcon`, `setTooltip`                                        | 1.5.7  | `ui/sync-ribbon.ts`                                                      | Change the ribbon icon and tooltip for each status                          |
-| `Modal`, `Setting` with `setHeading`, `addButton`, `addText`, `controlEl` | 0.9.7  | `ui/vault-picker-modal.ts`, `ui/review-modal.ts`, `ui/sync-plan-view.ts` | Vault picker, preview and review dialogs                                    |
-| `createFragment`                                                          |        | `ui/settings-tab.ts`                                                     | Bold text inside a setting description                                      |
-| `activeDocument`                                                          |        | `main.ts`                                                                | The document of the focused window, for popout window support               |
+| API                                                                                    | Since  | Where                | Purpose                                                                     |
+| -------------------------------------------------------------------------------------- | ------ | -------------------- | --------------------------------------------------------------------------- |
+| `Plugin.onload`, `Plugin.onunload`                                                     | 0.9.7  | `main.ts`            | Start and stop the plugin                                                   |
+| `Plugin.loadData`, `Plugin.saveData`                                                   | 0.9.7  | `main.ts`            | Read and write settings in `data.json`                                      |
+| `Plugin.addSettingTab`                                                                 | 0.9.7  | `main.ts`            | Register the settings tab                                                   |
+| `Plugin.registerEvent`                                                                 | 0.9.7  | `main.ts`            | Subscribe to vault events and unsubscribe on unload                         |
+| `Plugin.registerDomEvent`                                                              | 0.14.8 | `main.ts`            | Subscribe to network, focus and visibility events and unsubscribe on unload |
+| `Workspace.onLayoutReady`                                                              | 0.11.0 | `main.ts`            | Wait until Obsidian finishes loading the vault                              |
+| `Vault.on('create' \| 'modify' \| 'delete' \| 'rename')`                               | 0.9.7  | `main.ts`            | Detect note changes                                                         |
+| `Vault.getMarkdownFiles`                                                               | 0.9.7  | `obsidian-vault.ts`  | List notes for the startup scan                                             |
+| `Vault.getFileByPath`, `Vault.getFolderByPath`                                         | 1.5.7  | `obsidian-vault.ts`  | Look up a file or folder by path                                            |
+| `Vault.read`                                                                           | 0.9.7  | `obsidian-vault.ts`  | Read note content                                                           |
+| `Vault.process`                                                                        | 1.1.0  | `obsidian-vault.ts`  | Overwrite a note with a downloaded copy                                     |
+| `Vault.create`, `Vault.createFolder`                                                   | 1.4.0  | `obsidian-vault.ts`  | Create a downloaded note and its folders                                    |
+| `Vault.rename`                                                                         | 0.9.11 | `obsidian-vault.ts`  | Rename a local note to the letter case of the downloaded path               |
+| `FileManager.trashFile`                                                                | 1.6.6  | `obsidian-vault.ts`  | Delete a note removed on another device, following the user's trash setting |
+| `DataAdapter.exists`, `DataAdapter.mkdir`, `DataAdapter.write`                         | 0.9.7  | `obsidian-vault.ts`  | Save the losing local copy in `.trash`                                      |
+| `Vault.getName`                                                                        | 0.9.7  | `ui/sync-dialog.ts`  | Default name for a new remote vault                                         |
+| `Vault.configDir`                                                                      | 0.11.1 | `obsidian-vault.ts`  | Skip the config folder, usually `.obsidian`                                 |
+| `Vault.recurseChildren`                                                                | 0.9.7  | `main.ts`            | Schedule every file in a renamed or deleted folder                          |
+| `TFile.stat`                                                                           | 0.9.7  | `obsidian-vault.ts`  | File size and modified time                                                 |
+| `TFile`, `TFolder`, `TAbstractFile`                                                    | 0.9.7  | `main.ts`            | Tell files from folders in vault events                                     |
+| `App.loadLocalStorage`, `App.saveLocalStorage`                                         | 1.8.7  | `local-storage.ts`   | Device-local storage for the device ID and the sync index                   |
+| `PluginSettingTab`                                                                     | 0.9.7  | `ui/settings-tab.ts` | Settings tab base class                                                     |
+| `Setting` with `setName`, `setDesc`, `setHeading`, `addText`, `addButton`              | 0.9.7  | `ui/settings-tab.ts` | Build the settings UI                                                       |
+| `TextComponent.setDisabled`                                                            | 1.2.3  | `ui/settings-tab.ts` | Lock config fields while signed in                                          |
+| `Notice`                                                                               | 0.9.7  | `main.ts`            | Show messages                                                               |
+| `Modal` with `setTitle`, `contentEl`, `onOpen`, `onClose`                              | 0.9.7  | `ui/sync-dialog.ts`  | Setup, review and progress dialog                                           |
+| `Plugin.addCommand` with `checkCallback`                                               | 0.9.7  | `main.ts`            | Sign in, Choose remote vault and Sync now commands                          |
+| `Plugin.addRibbonIcon`                                                                 | 0.9.7  | `main.ts`            | Sync status, setup and progress                                             |
+| `setIcon`, `getIcon`, `setTooltip`                                                     | 1.5.7  | `ui/sync-ribbon.ts`  | Change the ribbon icon and tooltip for each status                          |
+| `Setting` with `addButton`, `addText`, `controlEl`; `ButtonComponent`, `TextComponent` | 0.9.7  | `ui/sync-dialog.ts`  | Dialog steps, and buttons and fields that a step updates after a request    |
+| `createFragment`                                                                       |        | `ui/settings-tab.ts` | Bold text inside a setting description                                      |
+| `activeDocument`                                                                       |        | `main.ts`            | The document of the focused window, for popout window support               |
 
 `App.loadLocalStorage` sets `minAppVersion` to 1.8.7. Every other API is older. `ButtonComponent.setDestructive` and the declarative settings API need 1.13, so the review dialog uses `setCta()` and the settings tab uses `display()`.
 
@@ -144,7 +144,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 
 `onload` does the minimum and defers the rest until the vault is ready.
 
-1. Load settings from `data.json` with `loadData`. An empty vault ID means no remote vault is chosen yet. The engine does not start, and sign-in opens `VaultPickerModal`.
+1. Load settings from `data.json` with `loadData`. An empty vault ID means no remote vault is chosen yet. The engine does not start until one is chosen in `SyncDialog`.
 2. Register the settings tab.
 3. In `workspace.onLayoutReady`, register vault events and retry events, then connect to Firebase.
 
@@ -160,23 +160,40 @@ Vault events are registered inside `onLayoutReady` because Obsidian fires a `cre
 
 - The Firebase project fields come first, without a heading, as the plugin guidelines ask for the main section. The account section has an "Account" heading made with `new Setting(containerEl).setName('Account').setHeading()`.
 - Text fields for the API key and project ID. Each saves on change. They are disabled while a user is signed in, so the engine never runs with settings that changed under it.
-- A **Remote vault** row that names the remote vault this vault syncs with. Its **Change** button, or **Choose** when none is chosen, opens `VaultPickerModal`. The button is disabled while signed out.
-- When signed out, a Sign in button that opens `SignInModal`.
+- A **Remote vault** row that names the remote vault this vault syncs with. Its **Change** button, or **Choose** when none is chosen, opens `SyncDialog` at the remote vault step. The button is disabled while signed out.
+- While the engine runs, a **Sync** row with the status text from `progress-view.ts`. It subscribes to `SyncActivity` while the tab is visible, and `hide()` unsubscribes. **Show progress** opens the progress step.
+- When signed out, a Sign in button that opens `SyncDialog` at the first step that needs input.
 - When signed in, the user's email and a Sign out button.
 
-## Sign-in dialog
+## Sync dialog
 
-`SignInModal` extends `Modal` and builds an email field and a password field with `Setting`. The password field sets `text.inputEl.type = 'password'`.
+`SyncDialog` extends `Modal`. Each step empties `contentEl`, sets the title and draws its rows, then a row with **Back**, **Help** and the main button. **Help** opens the matching section of the guide on the documentation site. A generation counter goes up on every step and on close, so a slow request cannot draw over a later step.
 
-Above the fields, the dialog states that the email and password belong to the user added in Firebase Authentication, not a Google account. It links to `https://console.firebase.google.com/project/{projectId}/authentication/users`, built from the project ID in settings, or to the console home page when the project ID is empty.
+`showSetup()` starts at the first step that needs input.
 
-- The Sign in button and the Enter key in the password field call `plugin.signIn(email, password)`. The button is disabled while the request runs.
-- A second submit while a request is running is ignored, so pressing Enter repeatedly sends one request.
-- On success the dialog closes. On failure `signIn` shows a notice and the dialog stays open.
-- The settings tab does not wait for the dialog. The auth listener in `main.ts` calls `settingTab.refresh()` on every sign-in, sign-out and session restore, and `refresh()` redraws the tab only while it is visible.
-- The email and password live only in the dialog's fields and are never saved. Firebase Auth keeps the session in IndexedDB.
+1. **Firebase project.** API key and project ID fields and a link to the project settings in the Firebase console. **Continue** saves them and redraws the settings tab. The fields are read-only while signed in.
+2. **Sign in.** Email and password fields. The step states that the email and password belong to the user added in Firebase Authentication, not a Google account, and links to `https://console.firebase.google.com/project/{projectId}/authentication/users`. **Sign in** and the Enter key in the password field call `plugin.signIn(email, password)`. A second submit while a request runs is ignored. On failure `signIn` shows a notice and the step stays open. When signed in, the step shows the email and a **Sign out** button instead.
+3. **Remote vault.** Two options, **Use an existing remote vault** and **Create a new remote vault**, each with its own screen. See [Vault picker](#vault-picker).
+4. **Preview.** What the first sync would change. **Start sync** calls `startVault()` and moves to the progress step.
+5. **Progress.** See [Progress](#progress).
 
-The `sign-in` command opens the same dialog. Its `checkCallback` returns `false` while a user is signed in, so the command palette shows it only when signed out.
+After a sign-in, the dialog moves to the progress step if a remote vault is already chosen, and to the remote vault step otherwise. The email and password live only in the dialog's fields and are never saved. Firebase Auth keeps the session in IndexedDB.
+
+`main.ts` keeps one dialog open at a time.
+
+| Trigger                                                      | Step                                                                                                               |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Ribbon icon or **Sync now** while no engine runs             | `showSetup()`                                                                                                      |
+| Ribbon icon or **Sync now** while a review is waiting        | `showReview(plan)`                                                                                                 |
+| Ribbon icon or **Sync now** otherwise                        | `syncNow()` unless already syncing, then `showProgress()`                                                          |
+| `onReview` from the engine                                   | `showReview(plan)`, unless the dialog is on a setup step. Then the plan waits in `reviewPlan` for the ribbon icon. |
+| **Sign in** command and setting                              | `showSetup()`                                                                                                      |
+| **Choose remote vault** command and **Remote vault** setting | `showVault()`                                                                                                      |
+| **Show progress** setting                                    | `showProgress()`                                                                                                   |
+
+The settings tab does not wait for the dialog. The auth listener in `main.ts` calls `settingTab.refresh()` on every sign-in, sign-out and session restore, and `refresh()` redraws the tab only while it is visible.
+
+The `sign-in` command's `checkCallback` returns `false` while a user is signed in, so the command palette shows it only when signed out.
 
 ## Device-local storage
 
@@ -259,11 +276,11 @@ The index and `lastSyncedAt` are saved 1 second after the last change and again 
 
 On the first snapshot, the engine adds every local note to `dirty` and calls `review()` with every path in `dirty`, `pending` and `incoming`. Later snapshots that queue a download start a batch. The engine holds until no snapshot has arrived for `BATCH_WAIT_MS` (2 seconds), or `BATCH_MAX_MS` (10 seconds) after the batch started. It then calls `review()` with the queued paths if they are more than half of the notes, and otherwise releases the hold. A bulk change on another device arrives as many small snapshots, because that device uploads each note in its own transaction, so the batch lets the check see all of them.
 
-`review()` reads and hashes those notes with `snapshotLocal`, then counts what the sync would do with `planSync`. `planSync` reuses `decideUpload` and `decideDelete`, so its counts follow the same latest-wins rule as the sync. If `needsReview` reports that replacements and deletions on either side are more than half of the notes, the engine sets the `paused` status and calls `onReview(counts)`. `main.ts` shows `ReviewModal`. **Continue sync** calls `approve()`, which releases the hold. **Not now** leaves it in place, and the ribbon icon or **Sync now** runs the check again.
+`review()` reads and hashes those notes with `snapshotLocal`, then counts what the sync would do with `planSync`. `planSync` reuses `decideUpload` and `decideDelete`, so its counts follow the same latest-wins rule as the sync. If `needsReview` reports that replacements and deletions on either side are more than half of the notes, the engine sets the `paused` status and calls `onReview(plan)` with the note paths for each kind of change. `main.ts` keeps the plan in `reviewPlan` and opens the review step of `SyncDialog`. **Continue sync** calls `approveReview()`, which clears `reviewPlan` and calls `approve()` to release the hold, then shows the progress step. **Not now** closes the dialog and leaves the hold in place. The ribbon icon opens the review again. **Sync now** in the progress step clears `reviewPlan` and runs the check again, and the engine calls `onReview` again if it still fails.
 
-The check is skipped for vaults with fewer than 10 notes, measured as the larger of the local note count and the live index entries. It is also skipped for the first snapshot after the vault picker, because the user has just seen the same counts. The engine gets `reviewed: true` and `initialFiles` from the picker for that.
+The check is skipped for vaults with fewer than 10 notes, measured as the larger of the local note count and the live index entries. It is also skipped for the first snapshot after **Start sync**, because the user has just seen the same plan. The engine gets `reviewed: true` and `initialFiles` from `startVault()` for that.
 
-`syncNow()` clears the error state, reopens the listener from `lastSyncedAt`, scans every local note again and retries pending paths. The ribbon icon and the **Sync now** command call it.
+`SyncEngine.syncNow()` clears the error state, reopens the listener from `lastSyncedAt`, scans every local note again and retries pending paths. `main.ts` resets `SyncActivity` and calls it from the ribbon icon, the **Sync now** command and the progress step.
 
 Firestore reconnects a listener by itself after a lost connection. A listener that stops with an error, such as an expired session, stays stopped, so `retry()` reopens it on the next trigger.
 
@@ -281,6 +298,21 @@ The engine reports a `SyncStatus` through `onStatus` whenever it changes. `ui/sy
 | `synced`  | Nothing is waiting                                                                                                                             | `cloud-check`, green   |
 
 `main.ts` shows `signed-out` or `choose-vault` with a plain `cloud` icon while no engine runs. `SyncRibbon` falls back to an older icon name when `getIcon` does not know a newer one.
+
+### Progress
+
+The engine reports each finished path through `onFile(path, outcome)`. The outcome is `unchanged`, `downloaded`, `trashed`, `uploaded`, `deleted`, `skipped` or `failed`. `downloaded` and `trashed` carry the backup path when the local copy was saved in `.trash`. `remaining()` counts the paths in `dirty`, `running` and `pending`.
+
+`SyncActivity` in `src/sync/activity.ts` collects them for one sync. `main.ts` resets it when the engine starts and on **Sync now**, and passes it every outcome, status, error message and `remaining()`. It counts each note once per kind and keeps the latest 200 changes as a log. `unchanged` outcomes count toward progress but are not logged.
+
+`renderProgress` in `ui/progress-view.ts` draws:
+
+- A status line from `statusText`, which the settings tab also uses.
+- A `<progress>` bar of finished paths over finished plus remaining paths. It is full when the status is `synced`.
+- Counts of downloaded, uploaded, deleted and skipped notes, and the remaining paths.
+- The log, kept scrolled to the end unless the user scrolled up.
+
+It redraws at most once per animation frame through `SyncActivity.subscribe`, and returns a function that unsubscribes. The dialog calls it when it moves to another step or closes. The progress step's buttons are **Review** while a review is waiting, **Sync now**, which is disabled while syncing, and **Done**.
 
 ### Failures and retries
 
@@ -403,12 +435,12 @@ query(files, where('updatedAt', '>=', Timestamp.fromMillis(since)), orderBy('upd
 
 ### Vault picker
 
-`VaultPickerModal` starts with two options, **Use an existing remote vault** and **Create a new remote vault**. Each opens its own screen, then both lead to the same preview. The modal loads the vault list once and reuses it on both screens.
+The remote vault step of `SyncDialog` has two options, **Use an existing remote vault** and **Create a new remote vault**. Each opens its own screen, then both lead to the same preview. The dialog loads the vault list once per signed-in user and reuses it on both screens.
 
 1. **List.** `FirestoreVaults.list()` reads `users/{uid}/vaults` and runs `getCountFromServer` on `files` where `deleted == false` for each vault. Firestore lists only documents that exist, and notes are stored in a subcollection, so `restartEngine()` writes `users/{uid}/vaults/{vaultId}` with `name` and `openedAt` each time it starts the engine. The UI calls these remote vaults, as Obsidian Sync does. The name field on the create screen defaults to `Vault.getName()` unless a remote vault with that ID is listed, and **Create** refuses an ID that is already listed.
-2. **Preview.** `previewVault()` reads every document with `FirestoreRemote.listAll()`, takes a local snapshot and the stored index for that vault, and counts with `planSync` and `remoteIsComplete: true`. `renderPlan` in `ui/sync-plan-view.ts` writes the counts as sentences grouped under **On this device** and **In Firestore**, hides zero counts and says **Nothing changes** when everything matches. Both the preview and **Start sync** drop index entries for notes that are not in the remote vault, using `keepEntriesInRemote`. A note whose remote copy was deleted from the Firebase console then uploads again instead of looking synced. **Start sync** saves the vault ID and starts the engine with those documents as `initialFiles`. The engine applies them first and opens its listener from their newest `updatedAt`, so the first sync reads each document only once.
+2. **Preview.** `previewVault()` reads every document with `FirestoreRemote.listAll()`, takes a local snapshot and the stored index for that vault, and runs `planSync` with `remoteIsComplete: true`. `planSync` returns the note paths for each kind of change, and `countPlan` turns them into counts. `renderPlan` in `ui/sync-plan-view.ts` writes each count as a sentence grouped under **On this device** and **In Firestore**, hides zero counts and says **Nothing changes** when everything matches. Each sentence is a `<details>` element. Opening it lists the sorted note paths, up to 500, and the list is built on the first open. Both the preview and **Start sync** drop index entries for notes that are not in the remote vault, using `keepEntriesInRemote`. A note whose remote copy was deleted from the Firebase console then uploads again instead of looking synced. **Start sync** saves the vault ID and starts the engine with those documents as `initialFiles`. The engine applies them first and opens its listener from their newest `updatedAt`, so the first sync reads each document only once.
 
-The picker opens after a sign-in when no vault is chosen. The **Remote vault** setting, the **Choose remote vault** command and the ribbon icon open it too. Devices that already have a vault ID in `data.json` keep syncing without it.
+The dialog moves to this step after a sign-in when no vault is chosen. The **Remote vault** setting, the **Choose remote vault** command and the ribbon icon open it too. Devices that already have a vault ID in `data.json` keep syncing without it.
 
 ### Document paths
 
@@ -433,9 +465,10 @@ The README setup steps paste the same rules and create the same exemption in the
 `tests/` covers `src/sync` with an in-memory `FakeVault` and `FakeRemote`. `FakeRemote` uses the same `decideUpload` and `decideDelete` functions as `FirestoreRemote`.
 
 - `decide.test.ts` covers each row of the version check tables, including ties.
-- `plan.test.ts` covers the counts for a first connection and for a vault that already syncs, latest-wins cases, skipped notes and the review threshold.
+- `plan.test.ts` covers the counts for a first connection and for a vault that already syncs, the note paths for each kind of change, latest-wins cases, skipped notes and the review threshold.
+- `activity.test.ts` covers counting each note once per kind, the log limit and clearing the last error.
 - `paths.test.ts` covers skip rules, remote path checks, NFC file IDs and vault ID validation.
-- `engine.test.ts` covers uploads, downloads, latest-wins cases with backups, delete against edit, first sync, the plugin's own changes coming back, letter case renames, unsafe remote paths, `lastSyncedAt`, every status, the review hold for downloads, local deletes and batches spread over several snapshots, the longest batch wait, text typed during a download, the vault picker's initial files, pausing and retrying, and the timeout. `FakeRemote.emit` stands in for a listener snapshot, and `FakeRemote.otherDevice` writes as a second device. Debounce, batch and timeout tests use `vi.useFakeTimers()`. Tests wait for results with `vi.waitFor`.
+- `engine.test.ts` covers uploads, downloads, latest-wins cases with backups, delete against edit, first sync, the plugin's own changes coming back, letter case renames, unsafe remote paths, `lastSyncedAt`, every status, the review hold for downloads, local deletes and batches spread over several snapshots, the longest batch wait, text typed during a download, the vault picker's initial files, the outcome reported for each note and `remaining()`, pausing and retrying, and the timeout. `FakeRemote.emit` stands in for a listener snapshot, and `FakeRemote.otherDevice` writes as a second device. Debounce, batch and timeout tests use `vi.useFakeTimers()`. Tests wait for results with `vi.waitFor`.
 
 ### Emulator tests
 

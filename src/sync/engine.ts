@@ -1,6 +1,6 @@
 import { sha256Hex } from './hash';
 import { isSafeRemotePath, isSyncablePath, MAX_NOTE_BYTES } from './paths';
-import { GUARD_MIN_NOTES, needsReview, type PlanCounts, planSync, snapshotLocal } from './plan';
+import { countPlan, GUARD_MIN_NOTES, needsReview, planSync, type SyncPlan, snapshotLocal } from './plan';
 
 export interface IndexEntry {
 	hash: string | null;
@@ -58,6 +58,11 @@ export interface Remote {
 
 export type SyncStatus = 'syncing' | 'pending' | 'synced' | 'offline' | 'error' | 'paused';
 
+export type FileOutcome =
+	| { kind: 'unchanged' | 'uploaded' | 'deleted' | 'skipped' }
+	| { kind: 'downloaded' | 'trashed'; backupPath: string | null }
+	| { kind: 'failed'; error: unknown };
+
 export interface SyncState {
 	index: Record<string, IndexEntry>;
 	lastSyncedAt: number;
@@ -71,7 +76,8 @@ export interface SyncEngineOptions {
 	lastSyncedAt: number;
 	initialFiles?: RemoteFile[];
 	reviewed?: boolean;
-	onReview(counts: PlanCounts): void;
+	onReview(plan: SyncPlan): void;
+	onFile?(path: string, outcome: FileOutcome): void;
 	save(state: SyncState): void;
 	notify(message: string): void;
 	onError(error: unknown): void;
@@ -213,6 +219,10 @@ export class SyncEngine {
 		this.pump();
 	}
 
+	remaining(): number {
+		return new Set([...this.dirty, ...this.running, ...this.pending]).size;
+	}
+
 	stop(): void {
 		this.stopped = true;
 		this.unsubscribe?.();
@@ -287,7 +297,7 @@ export class SyncEngine {
 		}
 		try {
 			const { vault, index, deviceId } = this.options;
-			const counts = planSync({
+			const plan = planSync({
 				local: await snapshotLocal(vault, paths),
 				remote: this.incoming,
 				index,
@@ -299,10 +309,10 @@ export class SyncEngine {
 			if (this.stopped) {
 				return;
 			}
-			if (needsReview(counts, total)) {
+			if (needsReview(countPlan(plan), total)) {
 				this.awaitingReview = true;
 				this.emitStatus();
-				this.options.onReview(counts);
+				this.options.onReview(plan);
 				return;
 			}
 		} catch (error) {
@@ -405,9 +415,11 @@ export class SyncEngine {
 	private async run(path: string): Promise<void> {
 		this.running.add(path);
 		this.emitStatus();
+		let outcome: FileOutcome | null = null;
 		try {
-			const contacted = await this.reconcile(path);
-			if (!this.paused && (contacted || this.failure === 'error')) {
+			const result = await this.reconcile(path);
+			outcome = result.outcome;
+			if (!this.paused && (result.contacted || this.failure === 'error')) {
 				this.failure = 'none';
 			}
 		} catch (error) {
@@ -416,13 +428,23 @@ export class SyncEngine {
 				return;
 			}
 			this.pending.add(path);
+			outcome = { kind: 'failed', error };
 			if (!this.paused && !this.stopped) {
 				this.paused = true;
 				this.fail(error);
 			}
 		} finally {
 			this.running.delete(path);
+			if (outcome) {
+				this.report(path, outcome);
+			}
 			this.pump();
+		}
+	}
+
+	private report(path: string, outcome: FileOutcome): void {
+		if (!this.stopped) {
+			this.options.onFile?.(path, outcome);
 		}
 	}
 
@@ -431,30 +453,29 @@ export class SyncEngine {
 		this.options.onError(error);
 	}
 
-	private async reconcile(path: string): Promise<boolean> {
+	private async reconcile(path: string): Promise<{ outcome: FileOutcome; contacted: boolean }> {
 		const { remote, index } = this.options;
 		const entry = index.get(path);
 		const incoming = this.takeIncoming(path, entry);
 		try {
 			const local = await this.readLocal(path);
 			if (local === 'skip') {
-				return false;
+				return { outcome: { kind: 'skipped' }, contacted: false };
 			}
 			const localHash = local?.hash ?? null;
 			const localChanged = localHash !== (entry?.hash ?? null);
 
 			if (incoming) {
 				if (!localChanged) {
-					await this.apply(incoming, local, false);
-					return false;
+					return { outcome: await this.apply(incoming, local, false), contacted: false };
 				}
 				if ((incoming.deleted ? null : incoming.hash) === localHash) {
 					this.record(path, localHash, incoming.version);
-					return false;
+					return { outcome: { kind: 'unchanged' }, contacted: false };
 				}
 			}
 			if (!localChanged) {
-				return false;
+				return { outcome: { kind: 'unchanged' }, contacted: false };
 			}
 
 			const expectedVersion = entry?.version ?? 0;
@@ -472,11 +493,13 @@ export class SyncEngine {
 				: await withTimeout(remote.remove(path, expectedVersion, this.deletedAt.get(path) ?? this.now()));
 			this.deletedAt.delete(path);
 			if (result.kind === 'remote') {
-				await this.apply(result.file, local, true);
-			} else {
-				this.record(path, localHash, result.version);
+				return { outcome: await this.apply(result.file, local, true), contacted: true };
 			}
-			return true;
+			this.record(path, localHash, result.version);
+			if (result.kind === 'match') {
+				return { outcome: { kind: 'unchanged' }, contacted: true };
+			}
+			return { outcome: { kind: local ? 'uploaded' : 'deleted' }, contacted: true };
 		} catch (error) {
 			if (incoming && !this.incoming.has(path)) {
 				this.incoming.set(path, incoming);
@@ -497,10 +520,10 @@ export class SyncEngine {
 		return file;
 	}
 
-	private async apply(file: RemoteFile, local: LocalFile | null, localChanged: boolean): Promise<void> {
+	private async apply(file: RemoteFile, local: LocalFile | null, localChanged: boolean): Promise<FileOutcome> {
 		const { vault, index } = this.options;
 		if (this.stopped) {
-			return;
+			return { kind: 'unchanged' };
 		}
 		const backupPath = localChanged && local ? await vault.backup(file.path, local.content) : null;
 		const previous = index.get(file.path);
@@ -528,6 +551,10 @@ export class SyncEngine {
 				`Firebase Sync replaced ${file.path} with a newer copy from another device. Your copy is in ${backupPath}.`,
 			);
 		}
+		if (file.deleted) {
+			return local ? { kind: 'trashed', backupPath } : { kind: 'unchanged' };
+		}
+		return { kind: 'downloaded', backupPath };
 	}
 
 	private async adoptCaseVariant(file: RemoteFile): Promise<string | null> {

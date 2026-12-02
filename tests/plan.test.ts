@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IndexEntry, RemoteFile } from '../src/sync/engine';
 import {
+	countPlan,
 	emptyCounts,
 	keepEntriesInRemote,
 	type LocalNote,
@@ -33,14 +34,16 @@ function plan(options: {
 	skipped?: string[];
 	remoteIsComplete?: boolean;
 }): PlanCounts {
-	return planSync({
-		local: { notes: new Map(Object.entries(options.local ?? {})), skipped: new Set(options.skipped ?? []) },
-		remote: new Map((options.remote ?? []).map((file) => [file.path, file])),
-		index: new Map(Object.entries(options.index ?? {})),
-		deviceId: ME,
-		now: 1000,
-		remoteIsComplete: options.remoteIsComplete ?? true,
-	});
+	return countPlan(
+		planSync({
+			local: { notes: new Map(Object.entries(options.local ?? {})), skipped: new Set(options.skipped ?? []) },
+			remote: new Map((options.remote ?? []).map((file) => [file.path, file])),
+			index: new Map(Object.entries(options.index ?? {})),
+			deviceId: ME,
+			now: 1000,
+			remoteIsComplete: options.remoteIsComplete ?? true,
+		}),
+	);
 }
 
 function counts(fields: Partial<PlanCounts>): PlanCounts {
@@ -76,6 +79,21 @@ describe('planSync on a device connecting for the first time', () => {
 				],
 			}),
 		).toEqual(counts({ trashLocal: 1, upload: 1 }));
+	});
+});
+
+describe('planSync note names', () => {
+	it('lists the path of each note under what will happen to it', () => {
+		const result = planSync({
+			local: { notes: new Map([['mine.md', { hash: 'h1', mtime: 1 }]]), skipped: new Set() },
+			remote: new Map([['theirs.md', remoteFile('theirs.md', {})]]),
+			index: new Map(),
+			deviceId: ME,
+			now: 1000,
+			remoteIsComplete: true,
+		});
+
+		expect(result).toMatchObject({ download: ['theirs.md'], upload: ['mine.md'], unchanged: [] });
 	});
 });
 
@@ -165,6 +183,6 @@ describe('keepEntriesInRemote', () => {
 				now: 1000,
 				remoteIsComplete: true,
 			}),
-		).toEqual(counts({ upload: 1, unchanged: 1 }));
+		).toMatchObject({ upload: ['gone.md'], unchanged: ['kept.md'] });
 	});
 });

@@ -1,22 +1,21 @@
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth/web-extension';
 import { Notice, Plugin, type TAbstractFile, TFile, TFolder, Vault } from 'obsidian';
-import { FirebaseClient, isConnectionError } from './firebase';
+import { errorMessage, FirebaseClient, isConnectionError } from './firebase';
 import { FirestoreRemote } from './firestore-remote';
 import { FirestoreVaults, type VaultSummary } from './firestore-vaults';
 import { DeviceLocalStorage } from './local-storage';
 import { ObsidianVault } from './obsidian-vault';
 import { DEFAULT_SETTINGS, type FirebaseSyncSettings } from './settings';
+import { SyncActivity } from './sync/activity';
 import { type RemoteFile, SyncEngine } from './sync/engine';
 import { isValidDocumentId } from './sync/paths';
-import { keepEntriesInRemote, type PlanCounts, planSync, snapshotLocal } from './sync/plan';
-import { ReviewModal } from './ui/review-modal';
+import { keepEntriesInRemote, planSync, type SyncPlan, snapshotLocal } from './sync/plan';
 import { FirebaseSyncSettingTab } from './ui/settings-tab';
-import { SignInModal } from './ui/sign-in-modal';
+import { SyncDialog } from './ui/sync-dialog';
 import { SyncRibbon } from './ui/sync-ribbon';
-import { VaultPickerModal } from './ui/vault-picker-modal';
 
 export interface VaultPreview {
-	counts: PlanCounts;
+	plan: SyncPlan;
 	files: RemoteFile[];
 }
 
@@ -27,19 +26,21 @@ interface EngineStart {
 
 export default class FirebaseSyncPlugin extends Plugin {
 	settings: FirebaseSyncSettings = { ...DEFAULT_SETTINGS };
+	readonly activity = new SyncActivity();
+	reviewPlan: SyncPlan | null = null;
 	private client: FirebaseClient | null = null;
 	private engine: SyncEngine | null = null;
 	private unsubscribeAuth: (() => void) | null = null;
 	private settingTab: FirebaseSyncSettingTab | null = null;
 	private ribbon: SyncRibbon | null = null;
-	private reviewModal: ReviewModal | null = null;
+	private dialog: SyncDialog | null = null;
 	private readonly storage = new DeviceLocalStorage(this.app);
 
 	async onload(): Promise<void> {
 		this.settings = { ...DEFAULT_SETTINGS, ...((await this.loadData()) as Partial<FirebaseSyncSettings>) };
 		this.settingTab = new FirebaseSyncSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
-		this.ribbon = new SyncRibbon(this.addRibbonIcon('cloud', 'Firebase Sync', () => this.syncNow()));
+		this.ribbon = new SyncRibbon(this.addRibbonIcon('cloud', 'Firebase Sync', () => this.openSync()));
 		this.ribbon.set('signed-out');
 		this.addCommand({
 			id: 'sign-in',
@@ -49,7 +50,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 					return false;
 				}
 				if (!checking) {
-					new SignInModal(this.app, this).open();
+					this.openDialog((dialog) => dialog.showSetup());
 				}
 				return true;
 			},
@@ -62,7 +63,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 					return false;
 				}
 				if (!checking) {
-					new VaultPickerModal(this.app, this).open();
+					this.openDialog((dialog) => dialog.showVault());
 				}
 				return true;
 			},
@@ -75,7 +76,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 					return false;
 				}
 				if (!checking) {
-					this.engine.syncNow();
+					this.openSync();
 				}
 				return true;
 			},
@@ -88,6 +89,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		this.dialog?.close();
 		void this.disconnect();
 	}
 
@@ -110,9 +112,6 @@ export default class FirebaseSyncPlugin extends Plugin {
 		}
 		try {
 			await signInWithEmailAndPassword(this.client.auth, email, password);
-			if (!isValidDocumentId(this.settings.vaultId)) {
-				new VaultPickerModal(this.app, this).open();
-			}
 			return true;
 		} catch (error) {
 			new Notice(`Sign-in failed. ${errorMessage(error)}`);
@@ -126,14 +125,45 @@ export default class FirebaseSyncPlugin extends Plugin {
 		}
 	}
 
+	isRunning(): boolean {
+		return this.engine !== null;
+	}
+
+	openDialog(begin: (dialog: SyncDialog) => void): void {
+		this.dialog?.close();
+		this.dialog = new SyncDialog(this.app, this, begin);
+		this.dialog.open();
+	}
+
+	openSync(): void {
+		const plan = this.reviewPlan;
+		if (!this.engine) {
+			this.openDialog((dialog) => dialog.showSetup());
+		} else if (plan) {
+			this.openDialog((dialog) => dialog.showReview(plan));
+		} else {
+			if (this.activity.status !== 'syncing') {
+				this.syncNow();
+			}
+			this.openDialog((dialog) => dialog.showProgress());
+		}
+	}
+
 	syncNow(): void {
 		if (this.engine) {
+			this.reviewPlan = null;
+			this.activity.reset();
 			this.engine.syncNow();
-		} else if (this.currentUser()) {
-			new VaultPickerModal(this.app, this).open();
-		} else {
-			new SignInModal(this.app, this).open();
 		}
+	}
+
+	refreshSettingsTab(): void {
+		this.settingTab?.refresh();
+	}
+
+	approveReview(): void {
+		this.reviewPlan = null;
+		this.engine?.approve();
 	}
 
 	async listVaults(): Promise<VaultSummary[]> {
@@ -148,7 +178,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 		const files = await new FirestoreRemote(client.db, user, vaultId, deviceId).listAll();
 		const vault = new ObsidianVault(this.app);
 		const { index } = this.storage.loadState({ projectId: this.settings.projectId, uid: user.uid, vaultId });
-		const counts = planSync({
+		const plan = planSync({
 			local: await snapshotLocal(vault, vault.listPaths()),
 			remote: new Map(files.map((file) => [file.path, file])),
 			index: keepEntriesInRemote(index, files),
@@ -156,7 +186,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 			now: Date.now(),
 			remoteIsComplete: true,
 		});
-		return { counts, files };
+		return { plan, files };
 	}
 
 	async startVault(vaultId: string, files: RemoteFile[]): Promise<void> {
@@ -221,6 +251,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 		const scope = { projectId, uid: user.uid, vaultId };
 		const state = this.storage.loadState(scope);
 		const deviceId = this.storage.deviceId();
+		this.activity.reset();
 		const engine = new SyncEngine({
 			vault: new ObsidianVault(this.app),
 			remote: new FirestoreRemote(this.client.db, user, vaultId, deviceId),
@@ -232,12 +263,22 @@ export default class FirebaseSyncPlugin extends Plugin {
 			save: (next) => this.storage.saveState(scope, next),
 			notify: (message) => new Notice(message),
 			onError: (error) => {
+				this.activity.setError(errorMessage(error));
 				if (!isConnectionError(error)) {
 					new Notice(`Firebase Sync could not sync. ${errorMessage(error)}`);
 				}
 			},
-			onStatus: (status) => this.ribbon?.set(status),
-			onReview: (counts) => this.showReview(engine, counts),
+			onStatus: (status) => {
+				this.ribbon?.set(status);
+				this.activity.setStatus(status, engine.remaining());
+			},
+			onFile: (path, outcome) => this.activity.record(path, outcome, engine.remaining()),
+			onReview: (plan) => {
+				this.reviewPlan = plan;
+				if (!this.dialog?.inSetup) {
+					this.openDialog((dialog) => dialog.showReview(plan));
+				}
+			},
 			isConnectionError,
 		});
 		this.engine = engine;
@@ -248,17 +289,10 @@ export default class FirebaseSyncPlugin extends Plugin {
 		new FirestoreVaults(this.client.db, user.uid).ensure(vaultId).catch(() => {});
 	}
 
-	private showReview(engine: SyncEngine, counts: PlanCounts): void {
-		this.reviewModal?.close();
-		this.reviewModal = new ReviewModal(this.app, counts, () => engine.approve());
-		this.reviewModal.open();
-	}
-
 	private stopEngine(): void {
 		this.engine?.stop();
 		this.engine = null;
-		this.reviewModal?.close();
-		this.reviewModal = null;
+		this.reviewPlan = null;
 		this.ribbon?.set('signed-out');
 	}
 
@@ -306,8 +340,4 @@ export default class FirebaseSyncPlugin extends Plugin {
 			}
 		});
 	}
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

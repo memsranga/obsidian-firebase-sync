@@ -18,6 +18,10 @@ export interface PlanCounts {
 	unchanged: number;
 }
 
+export type PlanKind = keyof PlanCounts;
+
+export type SyncPlan = Record<PlanKind, string[]>;
+
 export interface LocalSnapshot {
 	notes: Map<string, LocalNote>;
 	skipped: Set<string>;
@@ -39,6 +43,18 @@ export function emptyCounts(): PlanCounts {
 	return { download: 0, replaceLocal: 0, trashLocal: 0, upload: 0, replaceRemote: 0, deleteRemote: 0, unchanged: 0 };
 }
 
+export function countPlan(plan: SyncPlan): PlanCounts {
+	return {
+		download: plan.download.length,
+		replaceLocal: plan.replaceLocal.length,
+		trashLocal: plan.trashLocal.length,
+		upload: plan.upload.length,
+		replaceRemote: plan.replaceRemote.length,
+		deleteRemote: plan.deleteRemote.length,
+		unchanged: plan.unchanged.length,
+	};
+}
+
 export function destructiveCount(counts: PlanCounts): number {
 	return counts.replaceLocal + counts.trashLocal + counts.replaceRemote + counts.deleteRemote;
 }
@@ -47,9 +63,17 @@ export function needsReview(counts: PlanCounts, totalNotes: number): boolean {
 	return totalNotes >= GUARD_MIN_NOTES && destructiveCount(counts) * 2 > totalNotes;
 }
 
-export function planSync(input: PlanInput): PlanCounts {
+export function planSync(input: PlanInput): SyncPlan {
 	const { local, remote, index } = input;
-	const counts = emptyCounts();
+	const plan: SyncPlan = {
+		download: [],
+		replaceLocal: [],
+		trashLocal: [],
+		upload: [],
+		replaceRemote: [],
+		deleteRemote: [],
+		unchanged: [],
+	};
 	const paths = new Set<string>(input.paths ?? [...local.notes.keys(), ...remote.keys()]);
 	if (!input.paths) {
 		for (const [path, entry] of index) {
@@ -60,10 +84,10 @@ export function planSync(input: PlanInput): PlanCounts {
 	}
 	for (const path of paths) {
 		if (!local.skipped.has(path)) {
-			counts[planPath(input, local.notes.get(path) ?? null, remote.get(path) ?? null, index.get(path))]++;
+			plan[planPath(input, local.notes.get(path) ?? null, remote.get(path) ?? null, index.get(path))].push(path);
 		}
 	}
-	return counts;
+	return plan;
 }
 
 function planPath(
@@ -71,7 +95,7 @@ function planPath(
 	local: LocalNote | null,
 	remote: RemoteFile | null,
 	entry: IndexEntry | undefined,
-): keyof PlanCounts {
+): PlanKind {
 	const localHash = local?.hash ?? null;
 	const localChanged = localHash !== (entry?.hash ?? null);
 	const expectedVersion = entry?.version ?? 0;

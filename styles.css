@@ -21,3 +21,48 @@
 		animation: none;
 	}
 }
+
+.firebase-sync-progress {
+	width: 100%;
+}
+
+.firebase-sync-tiles {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+	gap: var(--size-4-2);
+	margin: var(--size-4-3) 0;
+}
+
+.firebase-sync-tile {
+	padding: var(--size-4-2);
+	border-radius: var(--radius-m);
+	background-color: var(--background-secondary);
+	text-align: center;
+}
+
+.firebase-sync-tile-count {
+	font-size: var(--font-ui-large);
+	font-weight: var(--font-semibold);
+}
+
+.firebase-sync-tile-name {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.firebase-sync-log {
+	max-height: 200px;
+	overflow-y: auto;
+	padding: var(--size-4-2);
+	border: var(--border-width) solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	font-size: var(--font-ui-smaller);
+	user-select: text;
+}
+
+.firebase-sync-plan ul {
+	max-height: 200px;
+	overflow-y: auto;
+	margin: var(--size-4-1) 0;
+	user-select: text;
+}

@@ -5,7 +5,7 @@ export type RibbonStatus = SyncStatus | 'signed-out' | 'choose-vault';
 
 const STATES: Record<RibbonStatus, { icons: string[]; label: string }> = {
 	synced: { icons: ['cloud-check', 'cloud'], label: 'Synced. Select to sync now.' },
-	syncing: { icons: ['refresh-cw'], label: 'Syncing.' },
+	syncing: { icons: ['refresh-cw'], label: 'Syncing. Select to see the progress.' },
 	pending: {
 		icons: ['cloud-upload', 'upload-cloud', 'cloud'],
 		label: 'Changes waiting to sync. Select to sync now.',

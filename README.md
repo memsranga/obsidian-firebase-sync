@@ -13,8 +13,9 @@ In development.
 - Syncs new, edited, renamed and deleted notes between devices that use the same vault ID, while Obsidian is open.
 - On launch, uploads the changes made while Obsidian was closed and downloads the changes made on other devices.
 - Works offline. Pending changes sync once the device is online and Obsidian is in the foreground.
-- Shows the sync status as an icon in the ribbon. Select the icon to sync now.
-- Lists your remote vaults after sign-in, and shows how many notes the first sync would download, upload, replace and delete before it starts.
+- Shows the sync status as an icon in the ribbon. Select the icon to sync now and see what changed.
+- Walks through setup in one dialog: Firebase project, sign-in, remote vault, a preview of the first sync and its progress.
+- Lists your remote vaults after sign-in, and shows which notes the first sync would download, upload, replace and delete before it starts.
 - Pauses and asks before any sync that would replace or delete more than half of the notes.
 
 ## Limitations
@@ -63,12 +64,14 @@ In development.
 ### Configure the plugin
 
 1. Install and enable Firebase Sync.
-2. In the plugin settings, enter the API key and project ID.
-3. Select **Sign in**, then enter the email and password of the user from step 3 of the Firebase project setup. The **Firebase Sync: Sign in** command opens the same dialog.
-4. In **Choose a remote vault**, pick one of the two options. A remote vault is the copy of your notes in Firestore.
+2. Select the Firebase Sync icon in the ribbon. A dialog walks through the setup. The **Sign in** button in the plugin settings and the **Firebase Sync: Sign in** command open the same dialog.
+3. Enter the API key and project ID, then select **Continue**.
+4. Enter the email and password of the user from step 3 of the Firebase project setup, then select **Sign in**.
+5. Choose a remote vault. A remote vault is the copy of your notes in Firestore.
     - **Use an existing remote vault** lists your remote vaults. Select **Choose** next to one.
     - **Create a new remote vault** asks for a name and starts an empty remote vault. The name defaults to the Obsidian vault's name, unless a remote vault with that name already exists.
-5. Review the changes the first sync would make, then select **Start sync**.
+6. Review the changes the first sync would make, then select **Start sync**.
+7. The dialog shows the progress of the first sync. You can close it while it runs.
 
 > [!IMPORTANT]
 > Sign in with the Firebase Authentication user you added to your project, **not your Google account**. Manage that user at `https://console.firebase.google.com/project/<project-id>/authentication/users`, replacing `<project-id>` with your project ID. The sign-in dialog links to this page.
@@ -109,13 +112,13 @@ In Firestore:
 - Notes replaced by newer copies from this device
 - Notes deleted because they were deleted on this device
 
-Lines with nothing to count are hidden. It also shows how many notes already match. Nothing changes until you select **Start sync**. The first sync then uses the notes downloaded for the comparison instead of reading them again.
+Lines with nothing to count are hidden. Select a line to list its notes. It also shows how many notes already match. Nothing changes until you select **Start sync**. The first sync then uses the notes downloaded for the comparison instead of reading them again.
 
 A remote vault appears in the list once any device has started syncing it with this version of the plugin.
 
 ### Review before large changes
 
-Before each sync on launch, after **Sync now**, and when a large batch of changes arrives from another device, the plugin counts what the sync would change. If it would replace or delete more than half of the notes, sync pauses and shows the counts. Select **Continue sync** to go ahead, or **Not now** to keep it paused. Vaults with fewer than 10 notes are not checked. Deleting notes on this device while Obsidian is open does not trigger the check.
+Before each sync on launch, after **Sync now**, and when a large batch of changes arrives from another device, the plugin counts what the sync would change. If it would replace or delete more than half of the notes, sync pauses and shows the same list as the first sync. Select **Continue sync** to go ahead, or **Not now** to keep it paused. Vaults with fewer than 10 notes are not checked. Deleting notes on this device while Obsidian is open does not trigger the check.
 
 ### Ribbon icon
 
@@ -129,7 +132,13 @@ Before each sync on launch, after **Sync now**, and when a large batch of change
 | Pause icon               | Paused for review. Select the icon to review.                                   |
 | Plain cloud              | Signed out or no remote vault chosen. Select the icon to sign in or choose one. |
 
-Selecting the icon, or running **Firebase Sync: Sync now**, retries pending changes, downloads changes since the last sync and checks every local note again.
+Selecting the icon, or running **Firebase Sync: Sync now**, retries pending changes, downloads changes since the last sync and checks every local note again. It also opens the progress of that sync:
+
+- A status line and a progress bar.
+- How many notes were downloaded, uploaded, deleted and skipped, and how many are left.
+- A list of the latest changes, including notes skipped because they are larger than 1 MB, errors, and the backups of local copies that lost.
+
+Close the dialog at any time. Sync continues, and the ribbon icon shows its status. **Show progress** next to **Sync** in the plugin settings opens it again.
 
 ## Free quota
 

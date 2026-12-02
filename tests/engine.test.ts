@@ -4,6 +4,7 @@ import {
 	BATCH_MAX_MS,
 	BATCH_WAIT_MS,
 	DEBOUNCE_MS,
+	type FileOutcome,
 	type IndexEntry,
 	type Remote,
 	REMOTE_TIMEOUT_MS,
@@ -15,7 +16,7 @@ import {
 	type UploadRequest,
 } from '../src/sync/engine';
 import { sha256Hex } from '../src/sync/hash';
-import type { PlanCounts } from '../src/sync/plan';
+import { countPlan, type PlanCounts } from '../src/sync/plan';
 import { FakeVault } from './fake-vault';
 
 Object.assign(globalThis, { window: globalThis });
@@ -162,6 +163,8 @@ function setup(
 	const statuses: SyncStatus[] = [];
 	const saved: { lastSyncedAt: number }[] = [];
 	const reviews: PlanCounts[] = [];
+	const outcomes = new Map<string, FileOutcome['kind']>();
+	const remainingSeen: number[] = [];
 	const clock = { now: 5000 };
 	const engine = new SyncEngine({
 		vault,
@@ -170,7 +173,11 @@ function setup(
 		index,
 		lastSyncedAt,
 		...extra,
-		onReview: (counts) => reviews.push(counts),
+		onReview: (plan) => reviews.push(countPlan(plan)),
+		onFile: (path, outcome) => {
+			outcomes.set(path, outcome.kind);
+			remainingSeen.push(engine.remaining());
+		},
 		save: (state) => saved.push(state),
 		notify: (message) => notices.push(message),
 		onError: (error) => errors.push(error),
@@ -182,7 +189,21 @@ function setup(
 		engine.start();
 		remote.emit(files);
 	};
-	return { vault, remote, index, notices, errors, statuses, saved, reviews, clock, engine, start };
+	return {
+		vault,
+		remote,
+		index,
+		notices,
+		errors,
+		statuses,
+		saved,
+		reviews,
+		outcomes,
+		remainingSeen,
+		clock,
+		engine,
+		start,
+	};
 }
 
 function last<T>(items: T[]): T | undefined {
@@ -296,6 +317,50 @@ describe('SyncEngine uploads', () => {
 		});
 	});
 
+	it('reports what happened to each note and how many are left', async () => {
+		const { vault, remote, outcomes, engine, start } = setup({
+			'same.md': await entry('same', 1),
+			'gone.md': await entry('gone', 1),
+			'old.md': await entry('old', 1),
+		});
+		vault.set('same.md', 'same');
+		vault.set('new.md', 'new');
+		vault.set('old.md', 'old');
+		vault.set('big.md', 'x'.repeat(1_000_001));
+		await remote.seed('same.md', 'same');
+		await remote.seed('gone.md', 'gone');
+		await remote.seed('old.md', 'old');
+		const files = [
+			await remote.otherDevice('theirs.md', 'theirs', 10),
+			await remote.otherDevice('old.md', null, 10),
+		];
+
+		start(files);
+		expect(engine.remaining()).toBe(6);
+
+		await vi.waitFor(() => expect(engine.remaining()).toBe(0));
+		expect(Object.fromEntries(outcomes)).toEqual({
+			'same.md': 'unchanged',
+			'new.md': 'uploaded',
+			'gone.md': 'deleted',
+			'theirs.md': 'downloaded',
+			'old.md': 'trashed',
+			'big.md': 'skipped',
+		});
+	});
+
+	it('counts a finished note as done before reporting it, even when the status does not change', async () => {
+		const { vault, remote, remainingSeen, statuses, engine } = setup();
+		vault.set('a.md', 'alpha');
+
+		engine.start();
+		remote.emit([], true);
+
+		await vi.waitFor(() => expect(remote.docs.size).toBe(1));
+		expect(remainingSeen).toEqual([0]);
+		expect(last(statuses)).toBe('offline');
+	});
+
 	it('skips notes larger than 1 MB and shows a notice', async () => {
 		const { vault, remote, notices, start } = setup();
 		vault.set('big.md', 'x'.repeat(1_000_001));
@@ -308,7 +373,7 @@ describe('SyncEngine uploads', () => {
 	});
 
 	it('keeps changes pending after a failed upload and uploads them on retry', async () => {
-		const { vault, remote, errors, engine, start } = setup();
+		const { vault, remote, errors, outcomes, engine, start } = setup();
 		vault.set('a.md', 'alpha');
 		vault.set('b.md', 'beta');
 		remote.failWith = new Error('offline');
@@ -317,6 +382,7 @@ describe('SyncEngine uploads', () => {
 
 		await vi.waitFor(() => expect(errors).toHaveLength(1));
 		expect(remote.docs.size).toBe(0);
+		expect([...outcomes.values()]).toContain('failed');
 
 		remote.failWith = null;
 		engine.retry();

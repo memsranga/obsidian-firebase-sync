@@ -30,3 +30,7 @@ export class FirebaseClient {
 export function isConnectionError(error: unknown): boolean {
 	return error instanceof FirebaseError && CONNECTION_ERROR_CODES.has(error.code);
 }
+
+export function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}

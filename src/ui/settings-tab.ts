@@ -1,9 +1,10 @@
 import { type App, PluginSettingTab, Setting } from 'obsidian';
 import type FirebaseSyncPlugin from '../main';
-import { SignInModal } from './sign-in-modal';
-import { VaultPickerModal } from './vault-picker-modal';
+import { statusText } from './progress-view';
 
 export class FirebaseSyncSettingTab extends PluginSettingTab {
+	private unsubscribe: (() => void) | null = null;
+
 	constructor(
 		app: App,
 		private readonly plugin: FirebaseSyncPlugin,
@@ -17,10 +18,16 @@ export class FirebaseSyncSettingTab extends PluginSettingTab {
 		}
 	}
 
+	hide(): void {
+		this.stopStatus();
+		super.hide();
+	}
+
 	display(): void {
 		const { containerEl } = this;
-		const { settings } = this.plugin;
+		const { settings, activity } = this.plugin;
 		const user = this.plugin.currentUser();
+		this.stopStatus();
 		containerEl.empty();
 
 		new Setting(containerEl)
@@ -68,8 +75,20 @@ export class FirebaseSyncSettingTab extends PluginSettingTab {
 				button
 					.setButtonText(settings.vaultId ? 'Change' : 'Choose')
 					.setDisabled(user === null)
-					.onClick(() => new VaultPickerModal(this.app, this.plugin).open()),
+					.onClick(() => this.plugin.openDialog((dialog) => dialog.showVault())),
 			);
+
+		if (this.plugin.isRunning()) {
+			const sync = new Setting(containerEl)
+				.setName('Sync')
+				.setDesc(statusText(activity))
+				.addButton((button) =>
+					button
+						.setButtonText('Show progress')
+						.onClick(() => this.plugin.openDialog((dialog) => dialog.showProgress())),
+				);
+			this.unsubscribe = activity.subscribe(() => sync.setDesc(statusText(activity)));
+		}
 
 		new Setting(containerEl).setName('Account').setHeading();
 
@@ -94,9 +113,12 @@ export class FirebaseSyncSettingTab extends PluginSettingTab {
 				button
 					.setButtonText('Sign in')
 					.setCta()
-					.onClick(() => {
-						new SignInModal(this.app, this.plugin).open();
-					}),
+					.onClick(() => this.plugin.openDialog((dialog) => dialog.showSetup())),
 			);
+	}
+
+	private stopStatus(): void {
+		this.unsubscribe?.();
+		this.unsubscribe = null;
 	}
 }

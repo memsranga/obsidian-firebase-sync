@@ -177,19 +177,23 @@ Vault events are registered inside `onLayoutReady` because Obsidian fires a `cre
 4. **Preview.** What the first sync would change. **Start sync** calls `startVault()` and moves to the progress step.
 5. **Progress.** See [Progress](#progress).
 
-After a sign-in, the dialog moves to the progress step if a remote vault is already chosen, and to the remote vault step otherwise. The email and password live only in the dialog's fields and are never saved. Firebase Auth keeps the session in IndexedDB.
+`showStartup()` is the progress view with a short note that notes can be edited once the sync finishes. It locks the dialog while the status is anything other than `synced`, `offline` or `error`. While locked, `close()` does nothing, so Escape, the close button and a click outside the dialog cannot close it. `canDismiss()` returns `false`, which Obsidian checks before the swipe-down gesture closes a dialog on phones. A CSS class hides the close button, named `.modal-close-button` or `.modal-header-button` depending on the Obsidian version. An unlocked `close()` removes the progress listeners first, so the status cannot lock a dialog that is already closing. At `synced` it shows **Done**. At `offline` or `error` it shows **Sync now** and **Continue**. At `pending` it shows **Sync now** while it stays locked. A review that arrives while the dialog is locked replaces the progress view. **Continue sync** returns to it, and **Not now** unlocks and closes the dialog. `forceClose()` closes it on unload.
 
-`main.ts` keeps one dialog open at a time.
+After a sign-in, the dialog moves to the startup step if a remote vault is already chosen, and to the remote vault step otherwise. The email and password live only in the dialog's fields and are never saved. Firebase Auth keeps the session in IndexedDB.
 
-| Trigger                                                      | Step                                                                                                               |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| Ribbon icon or **Sync now** while no engine runs             | `showSetup()`                                                                                                      |
-| Ribbon icon or **Sync now** while a review is waiting        | `showReview(plan)`                                                                                                 |
-| Ribbon icon or **Sync now** otherwise                        | `syncNow()` unless already syncing, then `showProgress()`                                                          |
-| `onReview` from the engine                                   | `showReview(plan)`, unless the dialog is on a setup step. Then the plan waits in `reviewPlan` for the ribbon icon. |
-| **Sign in** command and setting                              | `showSetup()`                                                                                                      |
-| **Choose remote vault** command and **Remote vault** setting | `showVault()`                                                                                                      |
-| **Show progress** setting                                    | `showProgress()`                                                                                                   |
+`main.ts` keeps one dialog open at a time, and opens no other dialog while one is locked.
+
+| Trigger                                                      | Step                                                                                                                                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Obsidian launch with a remote vault set up                   | `showStartup()`. If no user signs in, it unlocks and moves to `showSetup()`.                                                                                                    |
+| Return to the foreground after at least 60 seconds hidden    | `catchUp()`, then `showStartup()` unless a setup step is open                                                                                                                   |
+| Ribbon icon or **Sync now** while no engine runs             | `showSetup()`                                                                                                                                                                   |
+| Ribbon icon or **Sync now** while a review is waiting        | `showReview(plan)`                                                                                                                                                              |
+| Ribbon icon or **Sync now** otherwise                        | `syncNow()` unless already syncing, then `showProgress()`                                                                                                                       |
+| `onReview` from the engine                                   | `showReview(plan)` in the open dialog if it is locked. Otherwise a new dialog, unless the open one is on a setup step. Then the plan waits in `reviewPlan` for the ribbon icon. |
+| **Sign in** command and setting                              | `showSetup()`                                                                                                                                                                   |
+| **Choose remote vault** command and **Remote vault** setting | `showVault()`                                                                                                                                                                   |
+| **Show progress** setting                                    | `showProgress()`                                                                                                                                                                |
 
 The settings tab does not wait for the dialog. The auth listener in `main.ts` calls `settingTab.refresh()` on every sign-in, sign-out and session restore, and `refresh()` redraws the tab only while it is visible.
 
@@ -280,7 +284,7 @@ On the first snapshot, the engine adds every local note to `dirty` and calls `re
 
 The check is skipped for vaults with fewer than 10 notes, measured as the larger of the local note count and the live index entries. It is also skipped for the first snapshot after **Start sync**, because the user has just seen the same plan. The engine gets `reviewed: true` and `initialFiles` from `startVault()` for that.
 
-`SyncEngine.syncNow()` clears the error state, reopens the listener from `lastSyncedAt`, scans every local note again and retries pending paths. `main.ts` resets `SyncActivity` and calls it from the ribbon icon, the **Sync now** command and the progress step.
+`SyncEngine.syncNow()` clears the error state, reopens the listener from `lastSyncedAt`, scans every local note again and retries pending paths. `SyncEngine.catchUp()` does the same without the scan of every local note, because vault events already track local edits while the engine runs. `main.ts` resets `SyncActivity` and calls it from the ribbon icon, the **Sync now** command and the progress step.
 
 Firestore reconnects a listener by itself after a lost connection. A listener that stops with an error, such as an expired session, stays stopped, so `retry()` reopens it on the next trigger.
 
@@ -318,11 +322,11 @@ It redraws at most once per animation frame through `SyncActivity.subscribe`, an
 
 When any request fails, the engine pauses. The failed path and every path still in `dirty` move to `pending`, and `onError` runs once for that pause. `main.ts` shows a notice unless `isConnectionError` in `firebase.ts` matches the error. It matches the codes `unavailable` and `auth/network-request-failed`, which mean the connection is down.
 
-`retry()` unpauses the engine and moves `pending` back to `dirty`. These events call it.
+`retry()` unpauses the engine and moves `pending` back to `dirty`. A server snapshot that clears a lost-connection failure calls it, because no other event may follow when Firestore reconnects by itself. These events call it too.
 
 - The window `online` event, through `setNetworkOnline(true)`. The `offline` event calls `setNetworkOnline(false)`.
 - The window `focus` event.
-- `visibilitychange` when the document becomes visible.
+- `visibilitychange` when the document becomes visible. If it was hidden for at least 60 seconds, `main.ts` calls `catchUp()` and opens the startup dialog instead, because Firestore may have missed changes while the app was suspended. It leaves an open setup step in place.
 - The end of every debounce, which covers the next local change.
 
 The engine does not poll. Each Firestore call has a 60-second timeout, so a call that never settles cannot hold one of the 8 running slots forever.
@@ -468,7 +472,7 @@ The README setup steps paste the same rules and create the same exemption in the
 - `plan.test.ts` covers the counts for a first connection and for a vault that already syncs, the note paths for each kind of change, latest-wins cases, skipped notes and the review threshold.
 - `activity.test.ts` covers counting each note once per kind, the log limit and clearing the last error.
 - `paths.test.ts` covers skip rules, remote path checks, NFC file IDs and vault ID validation.
-- `engine.test.ts` covers uploads, downloads, latest-wins cases with backups, delete against edit, first sync, the plugin's own changes coming back, letter case renames, unsafe remote paths, `lastSyncedAt`, every status, the review hold for downloads, local deletes and batches spread over several snapshots, the longest batch wait, text typed during a download, the vault picker's initial files, the outcome reported for each note and `remaining()`, pausing and retrying, and the timeout. `FakeRemote.emit` stands in for a listener snapshot, and `FakeRemote.otherDevice` writes as a second device. Debounce, batch and timeout tests use `vi.useFakeTimers()`. Tests wait for results with `vi.waitFor`.
+- `engine.test.ts` covers uploads, downloads, latest-wins cases with backups, delete against edit, first sync, the plugin's own changes coming back, letter case renames, unsafe remote paths, `lastSyncedAt`, every status, the review hold for downloads, local deletes and batches spread over several snapshots, the longest batch wait, text typed during a download, the vault picker's initial files, the outcome reported for each note and `remaining()`, catching up without a local scan, retrying after Firestore reconnects, pausing and retrying, and the timeout. `FakeRemote.emit` stands in for a listener snapshot, and `FakeRemote.otherDevice` writes as a second device. Debounce, batch and timeout tests use `vi.useFakeTimers()`. Tests wait for results with `vi.waitFor`.
 
 ### Emulator tests
 

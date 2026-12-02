@@ -13,6 +13,7 @@ const GUIDE_URL = 'https://memsranga.github.io/obsidian-firebase-sync/guide';
 export class SyncDialog extends Modal {
 	private generation = 0;
 	private setup = false;
+	private locked = false;
 	private cleanup: (() => void) | null = null;
 	private vaults: { uid: string | undefined; list: Promise<VaultSummary[]> } | null = null;
 
@@ -26,6 +27,33 @@ export class SyncDialog extends Modal {
 
 	get inSetup(): boolean {
 		return this.setup;
+	}
+
+	get isLocked(): boolean {
+		return this.locked;
+	}
+
+	unlock(): void {
+		this.setLocked(false);
+	}
+
+	close(): void {
+		if (this.locked) {
+			return;
+		}
+		this.cleanup?.();
+		this.cleanup = null;
+		super.close();
+	}
+
+	// Obsidian asks this before the swipe-down gesture closes a dialog on phones.
+	canDismiss(): boolean {
+		return !this.locked;
+	}
+
+	forceClose(): void {
+		this.unlock();
+		this.close();
 	}
 
 	onOpen(): void {
@@ -159,7 +187,7 @@ export class SyncDialog extends Modal {
 				return;
 			}
 			if (isValidDocumentId(this.plugin.settings.vaultId)) {
-				this.showProgress();
+				this.showStartup();
 			} else {
 				this.showVault();
 			}
@@ -223,21 +251,56 @@ export class SyncDialog extends Modal {
 		this.buttons('choosing-a-remote-vault', () => this.showAccount());
 	}
 
+	showStartup(): void {
+		this.screen('Sync progress');
+		const { activity } = this.plugin;
+		this.contentEl.createEl('p', {
+			text: 'Firebase Sync is bringing this vault up to date. You can edit notes once it finishes.',
+		});
+		const stopDrawing = renderProgress(this.contentEl.createDiv(), activity);
+
+		const { controlEl } = this.buttons('ribbon-icon', null);
+		const syncButton = new ButtonComponent(controlEl)
+			.setButtonText('Sync now')
+			.onClick(() => this.plugin.syncNow());
+		const doneButton = new ButtonComponent(controlEl).setCta().onClick(() => this.close());
+		const update = () => {
+			const { status } = activity;
+			const stuck = status === 'offline' || status === 'error';
+			const finished = stuck || status === 'synced';
+			this.setLocked(!finished);
+			syncButton.buttonEl.toggle(stuck || status === 'pending');
+			doneButton.setButtonText(stuck ? 'Continue' : 'Done');
+			doneButton.buttonEl.toggle(finished);
+		};
+		update();
+		const unsubscribe = activity.subscribe(update);
+		this.cleanup = () => {
+			stopDrawing();
+			unsubscribe();
+		};
+	}
+
 	showReview(plan: SyncPlan): void {
+		const fromStartup = this.locked;
 		this.screen('Review sync');
 		this.contentEl.createEl('p', {
 			text: 'This sync would replace or delete more than half of the notes. Check that this is the right remote vault, and that the date and time are right on each device, before you continue.',
 		});
 		renderPlan(this.contentEl, plan);
 		this.buttons('review-before-large-changes', null)
-			.addButton((button) => button.setButtonText('Not now').onClick(() => this.close()))
+			.addButton((button) => button.setButtonText('Not now').onClick(() => this.forceClose()))
 			.addButton((button) =>
 				button
 					.setButtonText('Continue sync')
 					.setCta()
 					.onClick(() => {
 						this.plugin.approveReview();
-						this.showProgress();
+						if (fromStartup) {
+							this.showStartup();
+						} else {
+							this.showProgress();
+						}
 					}),
 			);
 	}
@@ -414,6 +477,11 @@ export class SyncDialog extends Modal {
 		});
 		this.vaults = { uid, list };
 		return list;
+	}
+
+	private setLocked(locked: boolean): void {
+		this.locked = locked;
+		this.modalEl.toggleClass('firebase-sync-locked', locked);
 	}
 
 	private screen(title: string, setup = false): number {

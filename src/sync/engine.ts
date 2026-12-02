@@ -147,13 +147,11 @@ export class SyncEngine {
 	}
 
 	syncNow(): void {
-		if (this.stopped) {
-			return;
-		}
-		this.failure = 'none';
-		this.awaitingReview = false;
-		this.listen(this.lastSyncedAt);
-		this.retry();
+		this.restart(true);
+	}
+
+	catchUp(): void {
+		this.restart(false);
 	}
 
 	approve(): void {
@@ -238,7 +236,17 @@ export class SyncEngine {
 		}
 	}
 
-	private listen(since: number): void {
+	private restart(scanLocal: boolean): void {
+		if (this.stopped) {
+			return;
+		}
+		this.failure = 'none';
+		this.awaitingReview = false;
+		this.listen(this.lastSyncedAt, scanLocal);
+		this.retry();
+	}
+
+	private listen(since: number, scanLocal = true): void {
 		this.unsubscribe?.();
 		this.clearBatch();
 		this.listenerFailed = false;
@@ -247,7 +255,9 @@ export class SyncEngine {
 		const begin = () => {
 			first = false;
 			this.ready = true;
-			this.scanLocal();
+			if (scanLocal) {
+				this.scanLocal();
+			}
 			void this.review([...this.dirty, ...this.pending, ...this.incoming.keys()]);
 		};
 		this.unsubscribe = this.options.remote.listen(since, {
@@ -256,6 +266,7 @@ export class SyncEngine {
 					return;
 				}
 				this.listenerOffline = fromCache;
+				const reconnected = !fromCache && this.failure === 'offline' && this.paused;
 				if (!fromCache && (this.failure === 'offline' || !this.paused)) {
 					this.failure = 'none';
 				}
@@ -269,6 +280,9 @@ export class SyncEngine {
 					this.collect();
 				} else {
 					this.pump();
+				}
+				if (reconnected) {
+					this.retry();
 				}
 			},
 			onError: (error) => {

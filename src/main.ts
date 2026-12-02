@@ -14,6 +14,8 @@ import { FirebaseSyncSettingTab } from './ui/settings-tab';
 import { SyncDialog } from './ui/sync-dialog';
 import { SyncRibbon } from './ui/sync-ribbon';
 
+const RESUME_SYNC_MS = 60_000;
+
 export interface VaultPreview {
 	plan: SyncPlan;
 	files: RemoteFile[];
@@ -34,6 +36,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 	private settingTab: FirebaseSyncSettingTab | null = null;
 	private ribbon: SyncRibbon | null = null;
 	private dialog: SyncDialog | null = null;
+	private hiddenAt: number | null = null;
 	private readonly storage = new DeviceLocalStorage(this.app);
 
 	async onload(): Promise<void> {
@@ -84,12 +87,15 @@ export default class FirebaseSyncPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => {
 			this.registerVaultEvents();
 			this.registerRetryEvents();
+			if (this.isConfigured()) {
+				this.openDialog((dialog) => dialog.showStartup());
+			}
 			void this.connect();
 		});
 	}
 
 	onunload(): void {
-		this.dialog?.close();
+		this.dialog?.forceClose();
 		void this.disconnect();
 	}
 
@@ -130,6 +136,9 @@ export default class FirebaseSyncPlugin extends Plugin {
 	}
 
 	openDialog(begin: (dialog: SyncDialog) => void): void {
+		if (this.dialog?.isLocked) {
+			return;
+		}
 		this.dialog?.close();
 		this.dialog = new SyncDialog(this.app, this, begin);
 		this.dialog.open();
@@ -154,6 +163,14 @@ export default class FirebaseSyncPlugin extends Plugin {
 			this.reviewPlan = null;
 			this.activity.reset();
 			this.engine.syncNow();
+		}
+	}
+
+	private catchUp(): void {
+		if (this.engine) {
+			this.reviewPlan = null;
+			this.activity.reset();
+			this.engine.catchUp();
 		}
 	}
 
@@ -242,6 +259,10 @@ export default class FirebaseSyncPlugin extends Plugin {
 		const user = this.currentUser();
 		const { projectId, vaultId } = this.settings;
 		if (!this.client || !user) {
+			if (this.dialog?.isLocked) {
+				this.dialog.unlock();
+				this.dialog.showSetup();
+			}
 			return;
 		}
 		if (!isValidDocumentId(vaultId)) {
@@ -275,7 +296,9 @@ export default class FirebaseSyncPlugin extends Plugin {
 			onFile: (path, outcome) => this.activity.record(path, outcome, engine.remaining()),
 			onReview: (plan) => {
 				this.reviewPlan = plan;
-				if (!this.dialog?.inSetup) {
+				if (this.dialog?.isLocked) {
+					this.dialog.showReview(plan);
+				} else if (!this.dialog?.inSetup) {
 					this.openDialog((dialog) => dialog.showReview(plan));
 				}
 			},
@@ -293,6 +316,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 		this.engine?.stop();
 		this.engine = null;
 		this.reviewPlan = null;
+		this.activity.clear();
 		this.ribbon?.set('signed-out');
 	}
 
@@ -335,9 +359,25 @@ export default class FirebaseSyncPlugin extends Plugin {
 		this.registerDomEvent(window, 'offline', () => this.engine?.setNetworkOnline(false));
 		this.registerDomEvent(window, 'focus', () => this.engine?.retry());
 		this.registerDomEvent(activeDocument, 'visibilitychange', () => {
-			if (activeDocument.visibilityState === 'visible') {
+			if (activeDocument.visibilityState === 'hidden') {
+				this.hiddenAt = Date.now();
+				return;
+			}
+			const away = this.hiddenAt === null ? 0 : Date.now() - this.hiddenAt;
+			this.hiddenAt = null;
+			if (this.engine && away >= RESUME_SYNC_MS) {
+				this.catchUp();
+				if (!this.dialog?.inSetup) {
+					this.openDialog((dialog) => dialog.showStartup());
+				}
+			} else {
 				this.engine?.retry();
 			}
 		});
+	}
+
+	private isConfigured(): boolean {
+		const { apiKey, projectId, vaultId } = this.settings;
+		return apiKey !== '' && projectId !== '' && isValidDocumentId(vaultId);
 	}
 }

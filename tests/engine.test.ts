@@ -603,6 +603,22 @@ describe('SyncEngine downloads', () => {
 		expect(last(saved)?.lastSyncedAt).toBe(file.updatedAt);
 	});
 
+	it('catches up with remote changes without checking every local note again', async () => {
+		const { vault, remote, outcomes, engine, start } = setup();
+		vault.set('a.md', 'alpha');
+		start();
+		await vi.waitFor(() => expect(outcomes.get('a.md')).toBe('uploaded'));
+		outcomes.clear();
+		const file = await remote.otherDevice('b.md', 'beta', 10);
+
+		engine.catchUp();
+		remote.emit([file]);
+
+		await vi.waitFor(() => expect(vault.content('b.md')).toBe('beta'));
+		await vi.waitFor(() => expect(engine.remaining()).toBe(0));
+		expect([...outcomes.keys()]).toEqual(['b.md']);
+	});
+
 	it('restarts the listener from the last sync time when syncing now', async () => {
 		vi.useFakeTimers();
 		const { remote, engine, start } = setup({}, 500);
@@ -681,6 +697,21 @@ describe('SyncEngine status', () => {
 
 		engine.setNetworkOnline(false);
 		expect(last(statuses)).toBe('offline');
+	});
+
+	it('retries the waiting changes when Firestore reconnects after a lost connection', async () => {
+		const { vault, remote, statuses, start } = setup();
+		vault.set('a.md', 'alpha');
+		remote.failWith = new Error('offline');
+		start();
+		await vi.waitFor(() => expect(last(statuses)).toBe('offline'));
+
+		remote.failWith = null;
+		remote.emit([], true);
+		remote.emit([], false);
+
+		await vi.waitFor(() => expect(remote.docs.size).toBe(1));
+		expect(last(statuses)).toBe('synced');
 	});
 
 	it('reports offline after a connection error and error after any other failure', async () => {

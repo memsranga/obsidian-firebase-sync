@@ -95,6 +95,7 @@ To install manually, copy `main.js`, `manifest.json` and `styles.css` from the l
 - A deleted note stays in Firestore as a tombstone with its content removed and the time of the delete. Other devices move their copy to the trash, following Obsidian's **Deleted files** setting.
 - A rename marks the old path as deleted and creates the new one. If a downloaded path differs from a local note's path only in letter case, the plugin renames the local note.
 - If a request fails, the plugin keeps the change and retries when the device reconnects, when the Obsidian window regains focus, after the next change and on launch. Failures other than a lost connection show a notice.
+- When Obsidian launches, and when it returns after at least a minute in the background, a dialog shows the sync progress and stays open until the sync finishes. This keeps you from editing an old copy of a note before the newer copy downloads. If the device is offline or the sync fails, select **Continue** to keep working, and the changes sync later.
 
 ### Choosing a remote vault
 

@@ -66,3 +66,7 @@
 	margin: var(--size-4-1) 0;
 	user-select: text;
 }
+
+.modal.firebase-sync-locked :is(.modal-close-button, .modal-header-button) {
+	display: none;
+}

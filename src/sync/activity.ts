@@ -31,6 +31,11 @@ export class SyncActivity {
 		this.changed();
 	}
 
+	clear(): void {
+		this.status = null;
+		this.reset();
+	}
+
 	record(path: string, outcome: FileOutcome, remaining: number): void {
 		this.done++;
 		this.remaining = remaining;

@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-firebase-sync",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Sync the Markdown notes in a vault across devices through Cloud Firestore in your own Firebase project.",
 	"main": "main.js",
 	"type": "module",

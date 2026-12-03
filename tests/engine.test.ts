@@ -37,6 +37,7 @@ interface RemoteDoc {
 class FakeRemote implements Remote {
 	docs = new Map<string, RemoteDoc>();
 	writes = 0;
+	requests = 0;
 	failWith: Error | null = null;
 	hang = false;
 	listener: RemoteListener | null = null;
@@ -135,6 +136,7 @@ class FakeRemote implements Remote {
 	}
 
 	private transact(run: () => RemoteResult): Promise<RemoteResult> {
+		this.requests++;
 		if (this.hang) {
 			return new Promise(() => {});
 		}
@@ -398,7 +400,7 @@ describe('SyncEngine uploads', () => {
 		vault.set('a.md', 'alpha');
 		remote.hang = true;
 		start();
-		await vi.advanceTimersByTimeAsync(0);
+		await vi.waitFor(() => expect(remote.requests).toBe(1));
 
 		await vi.advanceTimersByTimeAsync(REMOTE_TIMEOUT_MS);
 

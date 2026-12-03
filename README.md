@@ -136,7 +136,7 @@ Before each sync on launch, after **Sync now**, and when a large batch of change
 Selecting the icon, or running **Firebase Sync: Sync now**, retries pending changes, downloads changes since the last sync and checks every local note again. It also opens the progress of that sync:
 
 - A status line and a progress bar.
-- How many notes were downloaded, uploaded, deleted and skipped, and how many are left.
+- How many notes are in sync, how many were downloaded, uploaded, deleted and skipped, and how many are left.
 - A list of the latest changes, including notes skipped because they are larger than 1 MB, errors, and the backups of local copies that lost.
 
 Close the dialog at any time. Sync continues, and the ribbon icon shows its status. **Show progress** next to **Sync** in the plugin settings opens it again.

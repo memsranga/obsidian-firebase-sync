@@ -217,6 +217,16 @@ export class SyncEngine {
 		this.pump();
 	}
 
+	synced(): number {
+		let live = 0;
+		for (const entry of this.options.index.values()) {
+			if (entry.hash !== null) {
+				live++;
+			}
+		}
+		return live;
+	}
+
 	remaining(): number {
 		return new Set([...this.dirty, ...this.running, ...this.pending]).size;
 	}
@@ -366,13 +376,7 @@ export class SyncEngine {
 	}
 
 	private totalNotes(): number {
-		let live = 0;
-		for (const entry of this.options.index.values()) {
-			if (entry.hash !== null) {
-				live++;
-			}
-		}
-		return Math.max(live, this.options.vault.listPaths().length);
+		return Math.max(this.synced(), this.options.vault.listPaths().length);
 	}
 
 	private receive(file: RemoteFile): boolean {

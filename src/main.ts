@@ -273,6 +273,7 @@ export default class FirebaseSyncPlugin extends Plugin {
 		const state = this.storage.loadState(scope);
 		const deviceId = this.storage.deviceId();
 		this.activity.reset();
+		const counts = () => ({ remaining: engine.remaining(), synced: engine.synced() });
 		const engine = new SyncEngine({
 			vault: new ObsidianVault(this.app),
 			remote: new FirestoreRemote(this.client.db, user, vaultId, deviceId),
@@ -291,9 +292,9 @@ export default class FirebaseSyncPlugin extends Plugin {
 			},
 			onStatus: (status) => {
 				this.ribbon?.set(status);
-				this.activity.setStatus(status, engine.remaining());
+				this.activity.setStatus(status, counts());
 			},
-			onFile: (path, outcome) => this.activity.record(path, outcome, engine.remaining()),
+			onFile: (path, outcome) => this.activity.record(path, outcome, counts()),
 			onReview: (plan) => {
 				this.reviewPlan = plan;
 				if (this.dialog?.isLocked) {

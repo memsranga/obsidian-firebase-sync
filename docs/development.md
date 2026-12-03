@@ -307,13 +307,13 @@ The engine reports a `SyncStatus` through `onStatus` whenever it changes. `ui/sy
 
 The engine reports each finished path through `onFile(path, outcome)`. The outcome is `unchanged`, `downloaded`, `trashed`, `uploaded`, `deleted`, `skipped` or `failed`. `downloaded` and `trashed` carry the backup path when the local copy was saved in `.trash`. `remaining()` counts the paths in `dirty`, `running` and `pending`.
 
-`SyncActivity` in `src/sync/activity.ts` collects them for one sync. `main.ts` resets it when the engine starts and on **Sync now**, and passes it every outcome, status, error message and `remaining()`. It counts each note once per kind and keeps the latest 200 changes as a log. `unchanged` outcomes count toward progress but are not logged.
+`SyncActivity` in `src/sync/activity.ts` collects them for one sync. `main.ts` resets it when the engine starts and on **Sync now**, and passes it every outcome, status and error message, with `remaining()` and `synced()`. It counts each note once per kind and keeps the latest 200 changes as a log. `unchanged` outcomes count toward progress but are not logged. A reset keeps the status and the synced count, because the engine reports a status only when it changes. `clear()`, called when the engine stops, empties those too.
 
 `renderProgress` in `ui/progress-view.ts` draws:
 
 - A status line from `statusText`, which the settings tab also uses.
 - A `<progress>` bar of finished paths over finished plus remaining paths. It is full when the status is `synced`.
-- Counts of downloaded, uploaded, deleted and skipped notes, and the remaining paths.
+- Counts of synced, downloaded, uploaded, deleted and skipped notes, and the remaining paths. Synced is `SyncEngine.synced()`, the number of live index entries, so it shows the whole vault even after a catch-up that checks no notes.
 - The log, kept scrolled to the end unless the user scrolled up.
 
 It redraws at most once per animation frame through `SyncActivity.subscribe`, and returns a function that unsubscribes. The dialog calls it when it moves to another step or closes. The progress step's buttons are **Review** while a review is waiting, **Sync now**, which is disabled while syncing, and **Done**.

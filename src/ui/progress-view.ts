@@ -6,6 +6,7 @@ export function renderProgress(containerEl: HTMLElement, activity: SyncActivity)
 	const barEl = containerEl.createEl('progress', { cls: 'firebase-sync-progress' });
 	const tilesEl = containerEl.createDiv('firebase-sync-tiles');
 	const tiles: [string, () => number][] = [
+		['Synced', () => activity.synced],
 		['Downloaded', () => activity.downloaded.size],
 		['Uploaded', () => activity.uploaded.size],
 		['Deleted', () => activity.deleted.size],

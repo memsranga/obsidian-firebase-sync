@@ -347,6 +347,7 @@ describe('SyncEngine uploads', () => {
 			'old.md': 'trashed',
 			'big.md': 'skipped',
 		});
+		expect(engine.synced()).toBe(3);
 	});
 
 	it('counts a finished note as done before reporting it, even when the status does not change', async () => {
